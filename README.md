@@ -29,8 +29,9 @@ The repository will contain two main kinds of Azure Function app:
 - **Process** apps validate and transform data for storage and reporting.
 
 The initial reporting path will use an authenticated, read-only **data**
-interface rather than sharing storage account keys. Future sources could
-include Azure Monitor or Application Insights log counts, but those sources
+interface protected by Microsoft Entra ID rather than sharing storage account
+keys. Future sources could include Azure Monitor or Application Insights log
+counts, but those sources
 are not part of the initial DMARC work. Function apps should generally use
 closely aligned languages, such as .NET languages, without requiring every app
 to use the same runtime. All apps will live in this repository and share one
@@ -62,6 +63,97 @@ dashboards/
 This is a target layout, not a requirement to create empty folders.
 See [PLAN.md](PLAN.md) for queue routing and deployment details, and
 [AGENTS.md](AGENTS.md) for agent instructions.
+
+## Local Environment
+
+**Status:** the repository currently contains plans only. The Function apps,
+local configuration templates, sample data and startup commands have not been
+implemented, so there is not yet a runnable local setup. The requirements
+below describe what will be needed; exact versions, setting names and app
+commands must be documented when the apps are created.
+
+### Tools
+
+- **.NET SDK:** Install a supported SDK matching the project's eventual target
+  and any `global.json` version. The current plan is F# on the isolated .NET
+  Functions worker; the exact SDK version has not yet been selected. An SDK,
+  not just the runtime, is needed to build.
+- **Azure Functions Core Tools v4:** Install the local `func` host using the
+  [Core Tools instructions](https://learn.microsoft.com/en-us/azure/azure-functions/functions-run-local).
+  Check it with `func --version`. Visual Studio or VS Code tooling can help,
+  but an editor is optional.
+- **Azure Storage:** Run [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-install-azurite)
+  locally for Blob, Queue and Table services, or use an isolated Azure Storage
+  account. The Functions host needs storage as well as the application's
+  queue and tables. Azurite can be installed with the VS Code extension,
+  Node.js/npm or Docker; Node.js or Docker is only needed for the corresponding
+  installation method. Azure Storage Explorer is optional for inspecting data.
+- **Reporting client:** To check a dashboard, install the chosen supported
+  version of Excel or Power BI Desktop and sign in with an authorized account.
+  The exact connector and refresh setup are not yet established.
+
+### Local storage and configuration
+
+Start all three Azurite services before starting the Functions hosts. In
+VS Code, install the Azurite extension and run **Azurite: Start** from the
+command palette. Its default loopback ports are `10000` for Blob, `10001` for
+Queue and `10002` for Table; make sure they are available. When using the
+default local account and ports, `UseDevelopmentStorage=true` is the standard
+connection-string shorthand for Azurite, including for
+`AzureWebJobsStorage`. Application-specific queue and table settings will be
+documented with the implementation.
+
+Azurite's Table support is in preview and its behavior differs from Azure
+Storage. Its development account uses a publicly known key: bind the emulator
+to loopback, use synthetic data and never use this account or key in
+production. Local emulator access does not prove that Azure managed identity,
+RBAC, firewall settings or production storage behavior are correct; those
+require separate validation against an isolated Azure environment.
+
+Each Function app will need its own local settings and possibly a separate
+host process. `local.settings.json` can contain secrets and must not be
+committed. Use local-only configuration or an approved secret store, and
+never copy production credentials or real reports into the repository.
+Functions Core Tools defaults to HTTP port `7071`; concurrent HTTP apps need
+different available ports. Any nondefault storage endpoints and required queue
+or table names must be configured consistently across the apps.
+
+### Identity, mailbox and network access
+
+- **Offline development:** Azurite alone can support local storage work; it
+  does not emulate Microsoft Graph, Entra ID or real mailbox delivery.
+  Standalone parser and storage workflows should use sanitized, synthetic
+  inputs where the implementation supports them.
+- **Live mailbox integration:** Internet access, a Microsoft 365 tenant and a
+  designated development mailbox are required. An administrator must grant
+  the development application identity appropriately scoped Exchange
+  `Application Mail.Read` access. Do not assume a developer's personal
+  sign-in or a production managed identity automatically grants local Graph
+  app-only access. The local credential method and required settings remain
+  to be selected and documented.
+- **Graph webhook delivery:** Graph requires a publicly reachable HTTPS
+  endpoint; `localhost` alone cannot receive its notifications. Live local
+  webhook validation therefore needs an approved HTTPS tunnel or a deployed
+  development endpoint, a development subscription and the same notification
+  validation protections. Do not expose the reporting API or emulator through
+  a tunnel without an explicit secure configuration. Remove the development
+  subscription and close the tunnel when finished.
+- **Reporting authentication:** Real client sign-in requires network access to
+  Entra, a development API registration and appropriate user or service
+  permissions and consent. Cloud App Service authentication is not
+  automatically present in a local Functions host, so the local
+  implementation must provide and validate an equivalent secure auth path
+  before claiming end-to-end authorization works. Power BI and Excel
+  compatibility with that path is still unverified.
+- **Optional Azure access:** If using real Azure Storage or other Azure
+  services, use an approved development account, sign in with an
+  implementation-supported tool such as Azure CLI, and obtain the necessary
+  scoped data permissions. Network restrictions and Azure charges may apply;
+  do not point local runs at production resources by default.
+
+When implementation exists, this section must also include exact app startup
+order, settings, initialization, verification, shutdown and troubleshooting
+instructions, including which checks can run offline.
 
 ## Deployment and manual setup
 
@@ -99,10 +191,15 @@ trusted identity, administrator approvals and organization-specific settings.
    identity can access the intended mailbox but not an unrelated mailbox.
    These Exchange operations can be scripted for an authorized administrator;
    they are not automatically available through Azure resource deployment.
-4. **Approve reporting access.** An identity administrator configures or
-   approves the reporting API's application identity, permissions and
-   authorized users or groups as required by the eventual authentication
-   design. Confirm organizational consent policies before enabling access.
+4. **Set up reporting access.** An Entra administrator registers or approves
+   the reporting API application and its delegated permission and reporting
+   role, assigns authorized users or groups, and approves any required client
+   application permissions and consent. If unattended access is needed, grant
+   a separate service identity an explicitly scoped application role. The exact
+   registrations and permissions depend on the verified Power BI and Excel
+   authentication flow. These steps may be automated with sufficient
+   privileges, but administrator approval and any organization-specific manual
+   steps must be documented before deployment.
 5. **Supply configuration.** Provide the mailbox object ID, domain, approved
    reporter identities, retention settings and other deployment parameters.
    Review real mail authentication results and forwarding behavior before
@@ -110,9 +207,10 @@ trusted identity, administrator approvals and organization-specific settings.
    not in the repository or workflow logs.
 
 The initial deployment may need to pause between provisioning identities and
-enabling mailbox ingestion until the Exchange authorization above is complete.
-Automation must report that state clearly and resume safely; it must not claim
-success while the mailbox connection is unavailable.
+enabling mailbox ingestion or reporting until the Exchange and Entra
+authorizations above are complete. Automation must report that state clearly
+and resume safely; it must not claim success while either connection is
+unavailable.
 
 ### After deployment
 
@@ -126,6 +224,25 @@ success while the mailbox connection is unavailable.
 - Administrators review alerts, reporter allowlists and actual costs. Later
   deployments should run through the same protected GitHub workflow without
   manually recreating service connections.
+
+## Reporting access
+
+The reporting API will have a public HTTPS endpoint, but its data will not be
+public. Excel, Power BI or a future website must obtain an Entra access token
+for the API. The API will validate the token and authorize the signed-in user
+against the configured reporting permissions. A separate service identity can
+be granted read-only access for unattended clients when needed.
+
+The API will use its own least-privilege managed identity to read storage;
+reporting clients will not receive storage account keys. Missing or invalid
+credentials should receive `401`, and authenticated callers without the
+required access should receive `403`. The reporting API and the Graph webhook
+have different authentication requirements and must not share an access policy
+that breaks Graph validation or exposes reporting data.
+
+Authorization controls who can retrieve data, but cannot prevent an authorized
+user from copying or exporting data once received. The actual Entra sign-in
+and refresh flow must be verified separately in Power BI and Excel.
 
 ## DMARC concepts
 

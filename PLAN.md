@@ -37,7 +37,7 @@ Shared Microsoft 365 mailbox
   -> Azure Storage Queue
   -> Azure Function processing worker
   -> Azure Table Storage
-  -> Authenticated read-only data interface
+  -> Entra-protected read-only data interface
   -> Power BI Desktop or Excel
 ```
 
@@ -154,10 +154,28 @@ use stable identities for idempotency.
 
 ### 5. Reporting access
 
-The initial reporting tool is undecided. Build an authenticated read-only
-reporting interface rather than distributing storage account keys. The
-interface should use a least-privilege identity to read accepted data and
-authorize reporting users or groups. It must not expose ingestion operations.
+The initial reporting tool is undecided. Build a public HTTPS, read-only
+reporting interface protected by Microsoft Entra ID rather than distributing
+storage account keys. The interface must not expose ingestion operations.
+
+- Register an Entra application for the API, define a delegated read
+  permission and reporting access role, and assign access to approved users or
+  groups. Where unattended consumers are required, authorize a separate
+  service principal through an explicit application role; do not assume it
+  inherits user permissions.
+- Require access tokens issued for this API and validate their signature,
+  issuer, audience and lifetime using supported identity middleware. Authorize
+  delegated callers using the required scope and assigned reporting role;
+  authorize application-only callers using the intended application role.
+  Return `401` for missing or invalid credentials and `403` for authenticated
+  callers lacking access.
+- Use a least-privilege managed identity for the API's storage reads. Reporting
+  users and clients must not receive storage account keys. Do not apply the
+  reporting API's Entra policy to the Graph webhook: Graph's validation and
+  notification flow has separate requirements.
+- User and application authorization does not prevent an authorized user from
+  exporting or copying data after retrieval. Avoid implying that client
+  application restrictions alone can enforce that.
 
 Prove the authentication, pagination and refresh flow in the chosen Power BI
 Desktop or Excel client before committing to a particular API design. Power
@@ -210,6 +228,11 @@ end-to-end verification exists yet.
   and GitHub protections. Script privileged setup where feasible, but document
   required human authorization and any genuinely manual steps in
   [README.md](README.md).
+- Before enabling reporting, provision or approve the Entra API registration,
+  delegated scope, reporting roles, authorized users or groups, and any
+  client registrations or consent required by the verified Power BI and Excel
+  flows. Document the administrator roles and exact setup once the integration
+  is chosen. Fail clearly if required identity configuration is unavailable.
 - Sequence first deployment around the Exchange authorization dependency:
   create application identities, obtain scoped mailbox authorization, deploy
   or enable ingestion, then establish and verify the Graph subscription.
@@ -228,14 +251,17 @@ end-to-end verification exists yet.
 
 ### Deployment automation
 
-- ~~Document the intended deployment approach and bootstrap boundaries.~~
+- ~~Document reporting identity prerequisites for first deployment.~~
 - [ ] Implement idempotent infrastructure provisioning and app deployment.
 - [ ] Verify first deployment, reruns and recovery from incomplete setup.
+- [ ] Automate Entra setup where permitted and document required approvals.
 
 ### Security and identity
 
-- ~~Document initial GitHub trust, mailbox authorization and reporting access.~~
+- ~~Define Entra authentication and authorization for reporting clients.~~
 - [ ] Implement and verify least-privilege identities, scopes and network rules.
+- [ ] Verify user and service identity authorization and denial of invalid or
+  unauthorized tokens.
 - [ ] Document any remaining manual approval or configuration steps.
 
 ### CI and delivery
@@ -247,6 +273,16 @@ end-to-end verification exists yet.
 
 - [ ] Validate an authenticated read-only interface with the chosen Power BI
   or Excel client and document the connection and refresh procedure.
+
+### Local development
+
+- ~~Document planned .NET, Functions, storage, identity and network prerequisites.~~
+- [ ] Provide and document local configuration, startup, initialization and
+  shutdown for each app, including safe Azurite defaults.
+- [ ] Verify local storage behavior and separately validate Azure RBAC and
+  networking against an isolated development environment.
+- [ ] Document and verify local Graph and reporting authentication flows
+  without relying on production identities or resources.
 
 ## Delivery phases
 
@@ -285,6 +321,10 @@ in [AGENTS.md](AGENTS.md).
 - The chosen Power BI or Excel workflow refreshes successfully with the
   intended permissions, and the monthly cost estimate is reviewed against the
   $10 target before deployment.
+- The reporting API accepts an authorized Entra identity and rejects missing,
+  invalid, wrong-audience or unauthorized tokens without exposing storage keys.
+  Verify a separately authorized service identity if unattended access is
+  enabled.
 - After documented bootstrap and administrator approvals, a protected workflow
   provisions, connects and deploys the solution; reruns are safe and a failed
   prerequisite is reported rather than silently skipped.
