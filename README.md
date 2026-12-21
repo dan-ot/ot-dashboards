@@ -66,9 +66,10 @@ See [PLAN.md](PLAN.md) for queue routing and deployment details, and
 
 ## Local Environment
 
-**Status:** the DMARC mail webhook is implemented. Its queue consumer,
-subscription management, reporting interface and deployment are not yet
-implemented. Queue delivery and real Graph integration still need validation.
+**Status:** the DMARC mail webhook and an initial queue processor are
+implemented. Reporter authentication is stubbed, and real Graph delivery,
+report samples and Table persistence remain unverified. Subscription
+management, the reporting interface and deployment are not yet implemented.
 
 ### Tools
 
@@ -96,8 +97,7 @@ command palette. Its default loopback ports are `10000` for Blob, `10001` for
 Queue and `10002` for Table; make sure they are available. When using the
 default local account and ports, `UseDevelopmentStorage=true` is the standard
 connection-string shorthand for Azurite, including for
-`AzureWebJobsStorage`. The webhook's queue settings are documented below;
-table settings remain to be defined.
+`AzureWebJobsStorage`. The webhook and processor settings are documented below.
 
 Azurite's Table support is in preview and its behavior differs from Azure
 Storage. Its development account uses a publicly known key: bind the emulator
@@ -125,8 +125,7 @@ or table names must be configured consistently across the apps.
   the development application identity appropriately scoped Exchange
   `Application Mail.Read` access. Do not assume a developer's personal
   sign-in or a production managed identity automatically grants local Graph
-  app-only access. The local credential method and required settings remain
-  to be selected and documented.
+  app-only access. See the processor settings below.
 - **Graph webhook delivery:** Graph requires a publicly reachable HTTPS
   endpoint; `localhost` alone cannot receive its notifications. Live local
   webhook validation therefore needs an approved HTTPS tunnel or a deployed
@@ -182,13 +181,81 @@ This initial implementation supports Graph's slash and OData-key mailbox
 message resource forms, using the mailbox object ID. Verify the actual payload
 from the intended subscription before relying on delivery. The endpoint does
 not implement lifecycle notifications, subscription renewal, reconciliation,
-IP restrictions, a queue consumer or report processing.
+or IP restrictions.
 
 The function validates each notification before sending any batch item,
 returns `202` only after all queue sends succeed, and returns a failure if
 they do not. Retried batches may create duplicates; see the
 [message contract](contracts/messages/README.md). Local checks do not prove
 deployed identity, network restrictions, Graph delivery or cold-start timing.
+
+### DMARC processor
+
+The queue-triggered F# app is in [src/process/dmarc](src/process/dmarc).
+**Reporter authentication is not implemented. Do not use this processor with
+production mail or treat its output as trusted.** The function rejects work
+unless `AllowUnverifiedReporters` is explicitly `true`; that switch is for
+an isolated development environment only. Every saved report is marked
+`ReporterVerified = false`. Until authentication is implemented, disable the
+function rather than pointing it at a live queue.
+
+Copy the [settings example](src/process/dmarc/local.settings.example.json)
+to `local.settings.json` in the processor directory. Set:
+
+- `AzureWebJobs.ProcessDmarcMail.Disabled`: the example is `true`. Change
+  it to `false` only when intentionally processing development samples.
+- `IngestionQueueName` and `IngestionQueueConnection`: the same queue and
+  storage used by the webhook. For Azure managed identity, omit the
+  connection string and configure the Functions identity-based connection
+  `IngestionQueueConnection__queueServiceUri`; grant the queue data-plane
+  permissions needed for processing and the poison queue.
+- `GraphTenantId` and `GraphMailboxId`: the same IDs configured on the
+  webhook. The processor rejects queue references to a different tenant or
+  mailbox.
+- `GraphCredential`: `managedidentity` (default) for Azure or `azurecli`
+  for explicitly configured local development. The Graph principal needs
+  Exchange-scoped application `Mail.Read` access. For local app-only access,
+  sign the Azure CLI in as the appropriately scoped development application;
+  ordinary user sign-in does not establish app-only mailbox access.
+- `DmarcPolicyDomain`: the expected reported domain.
+- `AllowUnverifiedReporters`: `true` only for isolated development samples.
+  Leaving it false fails processing; enable the function only after deciding
+  to use the stub.
+- `TableConnectionString`: local Azurite storage, or omit it and set
+  `TableServiceUri` to an HTTPS Table service endpoint. The latter uses the
+  credential selected by `GraphCredential` and requires Table data write
+  access. `ReportsTableName` and `RecordsTableName` name existing tables.
+
+Start Azurite and create the queue as above. Create the tables, for example
+with `az storage table create --name DmarcReports --connection-string "UseDevelopmentStorage=true"`
+and the same command with `--name DmarcRecords`. With approved development
+Graph access and settings in place, run `dotnet build` and `func start --port 7072`
+from the processor directory. Stop the host with Ctrl+C; stop Azurite when
+both apps have finished. Graph access cannot be exercised offline.
+
+The processor accepts ZIP containing one XML file, gzip or plain XML. It
+limits each compressed attachment to 5 MiB, expanded content to 20 MiB and
+100 times the attachment size, and each report to 10,000 records. It prohibits
+DTDs, checks the policy domain and bounds field sizes. These initial limits
+and formats have not been validated against the real samples.
+
+Report metadata and records use separate tables, with a SHA-256 report
+identity as their shared partition key. Record row keys are stable indexes.
+An identical retry is idempotent; a different XML payload with the same
+reporter, report ID and domain is treated as a conflict and fails for
+operator review. The metadata starts as `Pending` and becomes `Complete` only
+after all records are written; periodic checkpoints allow a retry to resume.
+Any future reader must join records to metadata and exclude pending reports.
+Fields in Table Storage are untrusted
+data and must be escaped appropriately for displays and spreadsheet exports.
+The authentication-results fields in the report describe reported mail
+traffic; they do not authenticate the reporter.
+
+Failures are retried up to five times and then sent to the Functions poison
+queue. Partial records may remain pending and require investigation or replay.
+There is no dedicated quarantine, automated retention, alerting or replay
+interface yet. Monitor poison messages and Table access, and do not assume the
+six-month retention requirement is already enforced.
 
 ## Deployment and manual setup
 

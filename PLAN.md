@@ -258,8 +258,10 @@ end-to-end verification exists yet.
 ### Security and identity
 
 - [ ] Implement and verify least-privilege identities, scopes and network rules.
-- ~~Validate webhook notification identity, tenant and mailbox resource.~~
 - [ ] Verify webhook identity and resource validation with human-authored tests.
+- [ ] Analyze sanitized Microsoft and Google samples and trusted Microsoft 365
+  authentication headers; implement reporter allowlisting and remove the
+  development-only unverified-reporter opt-in.
 - [ ] Verify user and service identity authorization and denial of invalid or
   unauthorized tokens.
 - [ ] Document any remaining manual approval or configuration steps.
@@ -276,6 +278,7 @@ end-to-end verification exists yet.
 
 ### Local development
 
+- ~~Ignore root-level Azurite database files.~~
 - [ ] Provide and document local configuration, startup, initialization and
   shutdown for each app, including safe Azurite defaults.
 - [ ] Verify local storage behavior and separately validate Azure RBAC and
@@ -290,6 +293,16 @@ end-to-end verification exists yet.
 - ~~Build the F# Functions app.~~
 - [ ] Verify queue delivery and failure behavior with human-authored tests.
 - [ ] Validate real Graph notification formats, cold starts and deployed hosting.
+
+### DMARC processing
+
+- ~~Consume and validate queue messages, then fetch mailbox attachments from Graph.~~
+- ~~Parse bounded DMARC archives and XML, and persist idempotent report data.~~
+- ~~Document configuration and build the processor.~~
+- [ ] Validate real report formats, queue retries, Graph permissions and Table
+  persistence using human-authored tests and approved samples.
+- [ ] Implement quarantine, operator review and controlled replay.
+- [ ] Implement retention and verify Azure deployment.
 
 ## Delivery phases
 

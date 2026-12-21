@@ -1,5 +1,6 @@
 **/bin/
 **/obj/
 **/local.settings.json
+/__azurite_db_*.json
 
 .fake
