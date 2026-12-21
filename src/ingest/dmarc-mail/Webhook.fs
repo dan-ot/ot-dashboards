@@ -1,0 +1,179 @@
+namespace DmarcMail
+
+open System
+open System.IO
+open System.Net
+open System.Security.Cryptography
+open System.Text
+open System.Text.Json
+open System.Text.RegularExpressions
+open Azure
+open Azure.Identity
+open Azure.Storage.Queues
+open Azure.Storage.Queues.Models
+open Microsoft.Azure.Functions.Worker
+open Microsoft.Azure.Functions.Worker.Http
+open Microsoft.Extensions.Logging
+
+module private Notifications =
+    type Settings =
+        { TenantId: Guid
+          MailboxId: Guid
+          SubscriptionId: Guid
+          ClientState: string }
+
+    type Source =
+        { tenantId: string
+          mailboxId: string
+          messageId: string }
+
+    type Envelope =
+        { messageType: string
+          schemaVersion: int
+          eventId: string
+          source: Source }
+
+    let requiredSetting name =
+        match Environment.GetEnvironmentVariable(name) with
+        | null | "" -> invalidOp $"Missing required setting {name}."
+        | value when String.IsNullOrWhiteSpace(value) -> invalidOp $"Missing required setting {name}."
+        | value -> value
+
+    let guidSetting name =
+        match Guid.TryParse(requiredSetting name) with
+        | true, id when id <> Guid.Empty -> id
+        | _ -> invalidOp $"Setting {name} must be a non-empty GUID."
+
+    let settings () =
+        let state = requiredSetting "GraphClientState"
+        if state.Length < 32 || state.Length > 255 then
+            invalidOp "GraphClientState must contain between 32 and 255 characters."
+        { TenantId = guidSetting "GraphTenantId"
+          MailboxId = guidSetting "GraphMailboxId"
+          SubscriptionId = guidSetting "GraphSubscriptionId"
+          ClientState = state }
+
+    let property (name: string) (element: JsonElement) =
+        let mutable value = Unchecked.defaultof<JsonElement>
+        if element.ValueKind = JsonValueKind.Object && element.TryGetProperty(name, &value) then
+            Some value
+        else
+            None
+
+    let stringProperty name element =
+        match property name element with
+        | Some value when value.ValueKind = JsonValueKind.String ->
+            match value.GetString() with
+            | null | "" -> None
+            | text -> Some text
+        | _ -> None
+
+    let matchesGuid expected value =
+        match Guid.TryParse(value: string) with
+        | true, parsed -> parsed = expected
+        | _ -> false
+
+    let validResource mailboxId messageId resource =
+        let patterns =
+            [ @"^/?users/(?<mailbox>[0-9a-f-]+)/messages/(?<message>.+)$"
+              @"^/?users\('(?<mailbox>[0-9a-f-]+)'\)/messages\('(?<message>.+)'\)$" ]
+        patterns
+        |> List.exists (fun pattern ->
+            let m = Regex.Match(resource, pattern, RegexOptions.IgnoreCase ||| RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1.0))
+            m.Success
+            && matchesGuid mailboxId m.Groups.["mailbox"].Value
+            && String.Equals(messageId, m.Groups.["message"].Value, StringComparison.Ordinal))
+
+    let validate (config: Settings) (item: JsonElement) =
+        let resourceData = property "resourceData" item
+        let messageId = resourceData |> Option.bind (stringProperty "id")
+        match stringProperty "subscriptionId" item, stringProperty "tenantId" item,
+              stringProperty "clientState" item, stringProperty "changeType" item,
+              stringProperty "resource" item, messageId with
+        | Some subscription, Some tenant, Some state, Some "created", Some resource, Some id
+            when matchesGuid config.SubscriptionId subscription
+                 && matchesGuid config.TenantId tenant
+                 && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(config.ClientState), Encoding.UTF8.GetBytes(state))
+                 && id.Length <= 1024
+                 && Regex.IsMatch(id, @"^[A-Za-z0-9_+=/-]+$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1.0))
+                 && validResource config.MailboxId id resource ->
+            let tenantId = config.TenantId.ToString("D")
+            let mailboxId = config.MailboxId.ToString("D")
+            let identity = String.concat "\n" [ tenantId; mailboxId; id ]
+            let eventId = SHA256.HashData(Encoding.UTF8.GetBytes(identity)) |> Convert.ToHexString |> fun s -> s.ToLowerInvariant()
+            Some { messageType = "dmarc.mail.received"
+                   schemaVersion = 1
+                   eventId = eventId
+                   source = { tenantId = tenantId; mailboxId = mailboxId; messageId = id } }
+        | _ -> None
+
+    let createQueueClient () =
+        let queueName = requiredSetting "IngestionQueueName"
+        let connection = Environment.GetEnvironmentVariable("IngestionQueueConnectionString")
+        let serviceUri = Environment.GetEnvironmentVariable("IngestionQueueServiceUri")
+        let options = QueueClientOptions(MessageEncoding = QueueMessageEncoding.Base64)
+        match String.IsNullOrWhiteSpace(connection), String.IsNullOrWhiteSpace(serviceUri) with
+        | false, true -> QueueClient(connection, queueName, options)
+        | true, false ->
+            let uri = Uri(serviceUri, UriKind.Absolute)
+            if uri.Scheme <> Uri.UriSchemeHttps then
+                invalidOp "IngestionQueueServiceUri must use HTTPS."
+            QueueClient(Uri(uri, queueName), ManagedIdentityCredential(ManagedIdentityCredentialOptions()), options)
+        | _ -> invalidOp "Configure exactly one of IngestionQueueConnectionString or IngestionQueueServiceUri."
+
+    let queueClient = lazy (createQueueClient ())
+
+type Webhook(logger: ILogger<Webhook>) =
+    let maxBodyBytes = 256 * 1024
+
+    [<Function("GraphMailWebhook")>]
+    member _.Run([<HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "graph/mail")>] request: HttpRequestData) =
+        task {
+            let token = request.Query.["validationToken"]
+            if not (isNull token) then
+                let response = request.CreateResponse(HttpStatusCode.OK)
+                response.Headers.Add("Content-Type", "text/plain; charset=utf-8")
+                do! response.WriteStringAsync(token)
+                return response
+            else
+                let config = Notifications.settings ()
+                use body = new MemoryStream()
+                let buffer = Array.zeroCreate<byte> 8192
+                let mutable reading = true
+                while reading && body.Length <= int64 maxBodyBytes do
+                    let! count = request.Body.ReadAsync(buffer.AsMemory())
+                    if count = 0 then reading <- false
+                    else body.Write(buffer, 0, count)
+                if body.Length > int64 maxBodyBytes then
+                    logger.LogWarning("Rejected an oversized Graph notification batch.")
+                    return request.CreateResponse(HttpStatusCode.RequestEntityTooLarge)
+                else
+                    let notifications =
+                        try
+                            use document = JsonDocument.Parse(body.ToArray().AsMemory())
+                            match Notifications.property "value" document.RootElement with
+                            | Some items when items.ValueKind = JsonValueKind.Array && items.GetArrayLength() > 0 ->
+                                items.EnumerateArray()
+                                |> Seq.map (Notifications.validate config)
+                                |> Seq.toList
+                                |> Some
+                            | _ -> None
+                        with :? JsonException -> None
+                    match notifications with
+                    | None ->
+                        logger.LogWarning("Rejected a malformed Graph notification batch.")
+                        return request.CreateResponse(HttpStatusCode.BadRequest)
+                    | Some items when items |> List.exists Option.isNone ->
+                        logger.LogWarning("Rejected a Graph notification batch with invalid notification identity or resource.")
+                        return request.CreateResponse(HttpStatusCode.BadRequest)
+                    | Some items ->
+                        try
+                            for item in items do
+                                let message = JsonSerializer.Serialize(Option.get item)
+                                let! _ = Notifications.queueClient.Value.SendMessageAsync(message)
+                                ()
+                            return request.CreateResponse(HttpStatusCode.Accepted)
+                        with :? RequestFailedException as ex ->
+                            logger.LogError("Queue persistence failed with Azure Storage status {Status}.", ex.Status)
+                            return request.CreateResponse(HttpStatusCode.ServiceUnavailable)
+        }

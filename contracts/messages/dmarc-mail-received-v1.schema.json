@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DMARC mailbox message received",
+  "type": "object",
+  "required": ["messageType", "schemaVersion", "eventId", "source"],
+  "properties": {
+    "messageType": { "const": "dmarc.mail.received" },
+    "schemaVersion": { "const": 1 },
+    "eventId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "source": {
+      "type": "object",
+      "required": ["tenantId", "mailboxId", "messageId"],
+      "properties": {
+        "tenantId": { "type": "string", "format": "uuid" },
+        "mailboxId": { "type": "string", "format": "uuid" },
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_+=/-]+$"
+        }
+      }
+    }
+  }
+}

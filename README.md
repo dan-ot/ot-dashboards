@@ -66,18 +66,14 @@ See [PLAN.md](PLAN.md) for queue routing and deployment details, and
 
 ## Local Environment
 
-**Status:** the repository currently contains plans only. The Function apps,
-local configuration templates, sample data and startup commands have not been
-implemented, so there is not yet a runnable local setup. The requirements
-below describe what will be needed; exact versions, setting names and app
-commands must be documented when the apps are created.
+**Status:** the DMARC mail webhook is implemented. Its queue consumer,
+subscription management, reporting interface and deployment are not yet
+implemented. Queue delivery and real Graph integration still need validation.
 
 ### Tools
 
-- **.NET SDK:** Install a supported SDK matching the project's eventual target
-  and any `global.json` version. The current plan is F# on the isolated .NET
-  Functions worker; the exact SDK version has not yet been selected. An SDK,
-  not just the runtime, is needed to build.
+- **.NET SDK:** Install an SDK capable of building .NET 10 and the .NET 10
+  runtime. The webhook uses F# and the isolated .NET Functions worker.
 - **Azure Functions Core Tools v4:** Install the local `func` host using the
   [Core Tools instructions](https://learn.microsoft.com/en-us/azure/azure-functions/functions-run-local).
   Check it with `func --version`. Visual Studio or VS Code tooling can help,
@@ -100,8 +96,8 @@ command palette. Its default loopback ports are `10000` for Blob, `10001` for
 Queue and `10002` for Table; make sure they are available. When using the
 default local account and ports, `UseDevelopmentStorage=true` is the standard
 connection-string shorthand for Azurite, including for
-`AzureWebJobsStorage`. Application-specific queue and table settings will be
-documented with the implementation.
+`AzureWebJobsStorage`. The webhook's queue settings are documented below;
+table settings remain to be defined.
 
 Azurite's Table support is in preview and its behavior differs from Azure
 Storage. Its development account uses a publicly known key: bind the emulator
@@ -151,15 +147,54 @@ or table names must be configured consistently across the apps.
   scoped data permissions. Network restrictions and Azure charges may apply;
   do not point local runs at production resources by default.
 
-When implementation exists, this section must also include exact app startup
-order, settings, initialization, verification, shutdown and troubleshooting
-instructions, including which checks can run offline.
+### DMARC mail webhook
+
+The app is in [src/ingest/dmarc-mail](src/ingest/dmarc-mail). Copy
+its [local settings example](src/ingest/dmarc-mail/local.settings.example.json)
+to `local.settings.json` in that directory and fill in the values. The local
+settings file is ignored by Git; do not commit secrets. Set:
+
+- `GraphTenantId`, `GraphMailboxId` and `GraphSubscriptionId`: tenant,
+  monitored mailbox object ID and current subscription ID as GUIDs.
+- `GraphClientState`: the same secret used to create the subscription. Use
+  a cryptographically random value of 32 to 255 characters; length alone does
+  not ensure entropy. Store production values in an approved secret store.
+- `IngestionQueueName`: an existing Azure Storage Queue name.
+- `IngestionQueueConnectionString`: a local emulator connection string, or
+  omit it and set `IngestionQueueServiceUri` to the HTTPS queue service
+  endpoint for the app's system-assigned managed identity. Grant that identity
+  the minimum queue data-plane role needed to add messages.
+- `AzureWebJobsStorage`: the Functions host storage connection. Production
+  host storage identity and permissions must be configured separately.
+
+Start Azurite, create the queue (for example with
+`az storage queue create --name dmarc-ingest --connection-string "UseDevelopmentStorage=true"`),
+then from the app directory run `dotnet build` and `func start`. The endpoint
+is `POST /api/graph/mail`. Stop the host with Ctrl+C and stop Azurite using
+the method used to start it. Queue contents can be inspected with Azure
+Storage Explorer. A `404` from the queue means it has not been created or the
+configured queue name/connection is wrong.
+
+Configure Graph for **created** messages without resource data and with the
+same client state. The subscription ID must be configured after creation;
+the endpoint accepts the validation handshake before that ID is available.
+This initial implementation supports Graph's slash and OData-key mailbox
+message resource forms, using the mailbox object ID. Verify the actual payload
+from the intended subscription before relying on delivery. The endpoint does
+not implement lifecycle notifications, subscription renewal, reconciliation,
+IP restrictions, a queue consumer or report processing.
+
+The function validates each notification before sending any batch item,
+returns `202` only after all queue sends succeed, and returns a failure if
+they do not. Retried batches may create duplicates; see the
+[message contract](contracts/messages/README.md). Local checks do not prove
+deployed identity, network restrictions, Graph delivery or cold-start timing.
 
 ## Deployment and manual setup
 
-**Status:** deployment automation, Function apps and the reporting interface
-are planned, not implemented. The steps below describe the intended setup;
-there is no workflow or deploy command to run yet.
+**Status:** deployment automation and the reporting interface are planned,
+not implemented. The steps below describe the intended setup; there is no
+workflow or deploy command to run yet.
 
 The goal is for GitHub Actions to provision Azure resources, configure their
 connections and deploy the apps using infrastructure as code and OpenID

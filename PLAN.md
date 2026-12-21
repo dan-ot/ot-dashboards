@@ -251,15 +251,15 @@ end-to-end verification exists yet.
 
 ### Deployment automation
 
-- ~~Document reporting identity prerequisites for first deployment.~~
 - [ ] Implement idempotent infrastructure provisioning and app deployment.
 - [ ] Verify first deployment, reruns and recovery from incomplete setup.
 - [ ] Automate Entra setup where permitted and document required approvals.
 
 ### Security and identity
 
-- ~~Define Entra authentication and authorization for reporting clients.~~
 - [ ] Implement and verify least-privilege identities, scopes and network rules.
+- ~~Validate webhook notification identity, tenant and mailbox resource.~~
+- [ ] Verify webhook identity and resource validation with human-authored tests.
 - [ ] Verify user and service identity authorization and denial of invalid or
   unauthorized tokens.
 - [ ] Document any remaining manual approval or configuration steps.
@@ -276,13 +276,20 @@ end-to-end verification exists yet.
 
 ### Local development
 
-- ~~Document planned .NET, Functions, storage, identity and network prerequisites.~~
 - [ ] Provide and document local configuration, startup, initialization and
   shutdown for each app, including safe Azurite defaults.
 - [ ] Verify local storage behavior and separately validate Azure RBAC and
   networking against an isolated development environment.
 - [ ] Document and verify local Graph and reporting authentication flows
   without relying on production identities or resources.
+
+### DMARC mail webhook
+
+- ~~Implement Graph validation and durable notification queueing.~~
+- ~~Define the versioned message contract and document local operation.~~
+- ~~Build the F# Functions app.~~
+- [ ] Verify queue delivery and failure behavior with human-authored tests.
+- [ ] Validate real Graph notification formats, cold starts and deployed hosting.
 
 ## Delivery phases
 
