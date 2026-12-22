@@ -14,19 +14,21 @@ scope for the initial implementation.
 
 ## Repository structure
 
-Organize deployable Function apps under `src/ingest/` and `src/process/`,
-starting with `dmarc-mail` and `dmarc` respectively. Add `src/routing/` and
+Keep ingest and processor source code under `src/ingest/` and `src/process/`,
+starting with `dmarc-mail` and `dmarc` respectively. The F# Functions project
+in `src/` builds and deploys these functions as one app. Add `src/routing/` and
 `src/data/` when implementing the router or read-only data interface. Place
 language-neutral message schemas under `contracts/messages/`, shared .NET code
 under `src/shared/dotnet/` only when needed, infrastructure under `infra/`,
 and tests and sanitized fixtures under `tests/`. The proposed layout is shown
 in [README.md](README.md).
 
-Each Function app owns its runtime and dependencies. Prefer closely aligned
-languages, initially F# and other .NET languages, while allowing different
-runtimes in independently deployed apps. Use one GitHub Actions workflow to
-build and validate the apps, run the tests that are present, and deploy after
-the required approval.
+The shared Functions app owns its runtime and dependencies; its functions
+share deployment, configuration and a security boundary. Keep the read-only
+reporting interface separately secured. Additional independently deployed apps
+may use different runtimes where justified. Use one GitHub Actions workflow
+to build and validate the apps, run the tests that are present, and deploy
+after the required approval.
 
 ## Proposed architecture
 
@@ -48,7 +50,7 @@ authenticated website without changing report ingestion.
 
 ### Shared queue and future routing
 
-Ingest apps publish a language-neutral, versioned message envelope with at
+Ingest functions publish a language-neutral, versioned message envelope with at
 least a message type, schema version, event ID and source reference. The
 contract must define validation and compatibility rules. Keep attachments and
 secrets out of queue messages; validate references before accessing data.
@@ -248,6 +250,14 @@ end-to-end verification exists yet.
   claiming the entire deployment meets the $10 target or is unattended.
 
 ## Work items by domain
+
+### Function app consolidation
+
+- ~~Combine the webhook and processor into one F# Functions project while
+  retaining their source folders and trigger definitions.~~
+- ~~Update local configuration, editor tasks and documentation for the
+  shared app; verify the build and generated trigger metadata.~~
+- [ ] Verify both triggers and the queue-to-processor flow in a running host.
 
 ### Deployment automation
 

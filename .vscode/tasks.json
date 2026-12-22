@@ -12,7 +12,7 @@
 			"type": "process",
 			"problemMatcher": "$msCompile",
 			"options": {
-				"cwd": "${workspaceFolder}/src/process/dmarc"
+				"cwd": "${workspaceFolder}/src"
 			}
 		},
 		{
@@ -31,7 +31,7 @@
 			},
 			"problemMatcher": "$msCompile",
 			"options": {
-				"cwd": "${workspaceFolder}/src/process/dmarc"
+				"cwd": "${workspaceFolder}/src"
 			}
 		},
 		{
@@ -47,7 +47,7 @@
 			"type": "process",
 			"problemMatcher": "$msCompile",
 			"options": {
-				"cwd": "${workspaceFolder}/src/process/dmarc"
+				"cwd": "${workspaceFolder}/src"
 			}
 		},
 		{
@@ -64,14 +64,14 @@
 			"dependsOn": "clean release (functions)",
 			"problemMatcher": "$msCompile",
 			"options": {
-				"cwd": "${workspaceFolder}/src/process/dmarc"
+				"cwd": "${workspaceFolder}/src"
 			}
 		},
 		{
 			"type": "func",
 			"dependsOn": "build (functions)",
 			"options": {
-				"cwd": "${workspaceFolder}/src/process/dmarc/bin/Debug/net10.0"
+				"cwd": "${workspaceFolder}/src/bin/Debug/net10.0"
 			},
 			"command": "host start",
 			"args": [

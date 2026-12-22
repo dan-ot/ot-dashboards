@@ -1,4 +1,4 @@
-namespace DmarcProcessor
+namespace DashboardFunctions
 
 open Microsoft.Extensions.Hosting
 

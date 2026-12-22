@@ -1,6 +1,6 @@
 {
-    "azureFunctions.projectSubpath": "src/process/dmarc",
-    "azureFunctions.deploySubpath": "src/process/dmarc/bin/Release/net10.0/publish",
+    "azureFunctions.projectSubpath": "src",
+    "azureFunctions.deploySubpath": "src/bin/Release/net10.0/publish",
     "azureFunctions.projectLanguage": "F#",
     "azureFunctions.projectRuntime": "~4",
     "debug.internalConsoleOptions": "neverOpen",

@@ -23,19 +23,25 @@ use separate deployments and dashboards rather than a combined dashboard.
 
 ## Project direction
 
-The repository will contain two main kinds of Azure Function app:
+The initial Azure Function app contains two kinds of function:
 
-- **Ingest** apps receive or discover data and enqueue standardized messages.
-- **Process** apps validate and transform data for storage and reporting.
+- **Ingest** functions receive or discover data and enqueue standardized messages.
+- **Process** functions validate and transform data for storage and reporting.
+
+They are built and deployed together from
+[src/DashboardFunctions.fsproj](src/DashboardFunctions.fsproj), while their
+source files remain in separate folders. Each function retains its own trigger;
+the queue continues to decouple ingestion from processing.
 
 The initial reporting path will use an authenticated, read-only **data**
 interface protected by Microsoft Entra ID rather than sharing storage account
 keys. Future sources could include Azure Monitor or Application Insights log
 counts, but those sources
-are not part of the initial DMARC work. Function apps should generally use
-closely aligned languages, such as .NET languages, without requiring every app
-to use the same runtime. All apps will live in this repository and share one
-GitHub Actions CI and deployment workflow.
+are not part of the initial DMARC work. The shared app's functions have one
+deployment, configuration and security boundary; its identity needs the
+permissions required by both functions. The reporting interface remains
+separately secured. All apps will live in this repository and share one GitHub
+Actions CI and deployment workflow.
 
 The intended repository layout is:
 
@@ -47,6 +53,9 @@ dashboards/
 ├── .github/workflows/       # One CI workflow
 ├── contracts/messages/      # Language-neutral queue message schemas
 ├── src/
+│   ├── DashboardFunctions.fsproj # Shared Function app
+│   ├── Program.fs           # Shared worker entry point
+│   ├── host.json            # Shared Functions host configuration
 │   ├── ingest/dmarc-mail/   # Mailbox notifications and reconciliation
 │   ├── process/dmarc/       # Validate, parse and store DMARC reports
 │   ├── routing/             # Future: route work to processors
@@ -91,7 +100,7 @@ management, the reporting interface and deployment are not yet implemented.
 
 ### Local storage and configuration
 
-Start all three Azurite services before starting the Functions hosts. In
+Start all three Azurite services before starting the Functions host. In
 VS Code, install the Azurite extension and run **Azurite: Start** from the
 command palette. Its default loopback ports are `10000` for Blob, `10001` for
 Queue and `10002` for Table; make sure they are available. When using the
@@ -106,13 +115,12 @@ production. Local emulator access does not prove that Azure managed identity,
 RBAC, firewall settings or production storage behavior are correct; those
 require separate validation against an isolated Azure environment.
 
-Each Function app will need its own local settings and possibly a separate
-host process. `local.settings.json` can contain secrets and must not be
-committed. Use local-only configuration or an approved secret store, and
-never copy production credentials or real reports into the repository.
-Functions Core Tools defaults to HTTP port `7071`; concurrent HTTP apps need
-different available ports. Any nondefault storage endpoints and required queue
-or table names must be configured consistently across the apps.
+Copy [src/local.settings.example.json](src/local.settings.example.json) to
+`src/local.settings.json` and configure both functions there. This file can
+contain secrets and must not be committed. Use local-only configuration or an
+approved secret store, and never copy production credentials or real reports
+into the repository. The shared host uses HTTP port `7071` by default.
+Configure both queue connections to use the same storage account and queue.
 
 ### Identity, mailbox and network access
 
@@ -148,10 +156,8 @@ or table names must be configured consistently across the apps.
 
 ### DMARC mail webhook
 
-The app is in [src/ingest/dmarc-mail](src/ingest/dmarc-mail). Copy
-its [local settings example](src/ingest/dmarc-mail/local.settings.example.json)
-to `local.settings.json` in that directory and fill in the values. The local
-settings file is ignored by Git; do not commit secrets. Set:
+The webhook source is in [src/ingest/dmarc-mail](src/ingest/dmarc-mail).
+In the shared local settings, set:
 
 - `GraphTenantId`, `GraphMailboxId` and `GraphSubscriptionId`: tenant,
   monitored mailbox object ID and current subscription ID as GUIDs.
@@ -168,7 +174,7 @@ settings file is ignored by Git; do not commit secrets. Set:
 
 Start Azurite, create the queue (for example with
 `az storage queue create --name dmarc-ingest --connection-string "UseDevelopmentStorage=true"`),
-then from the app directory run `dotnet build` and `func start`. The endpoint
+then from the `src` directory run `dotnet build` and `func start`. The endpoint
 is `POST /api/graph/mail`. Stop the host with Ctrl+C and stop Azurite using
 the method used to start it. Queue contents can be inspected with Azure
 Storage Explorer. A `404` from the queue means it has not been created or the
@@ -191,7 +197,7 @@ deployed identity, network restrictions, Graph delivery or cold-start timing.
 
 ### DMARC processor
 
-The queue-triggered F# app is in [src/process/dmarc](src/process/dmarc).
+The queue-triggered function source is in [src/process/dmarc](src/process/dmarc).
 **Reporter authentication is not implemented. Do not use this processor with
 production mail or treat its output as trusted.** The function rejects work
 unless `AllowUnverifiedReporters` is explicitly `true`; that switch is for
@@ -199,8 +205,7 @@ an isolated development environment only. Every saved report is marked
 `ReporterVerified = false`. Until authentication is implemented, disable the
 function rather than pointing it at a live queue.
 
-Copy the [settings example](src/process/dmarc/local.settings.example.json)
-to `local.settings.json` in the processor directory. Set:
+In the shared local settings, set:
 
 - `AzureWebJobs.ProcessDmarcMail.Disabled`: the example is `true`. Change
   it to `false` only when intentionally processing development samples.
@@ -229,9 +234,9 @@ to `local.settings.json` in the processor directory. Set:
 Start Azurite and create the queue as above. Create the tables, for example
 with `az storage table create --name DmarcReports --connection-string "UseDevelopmentStorage=true"`
 and the same command with `--name DmarcRecords`. With approved development
-Graph access and settings in place, run `dotnet build` and `func start --port 7072`
-from the processor directory. Stop the host with Ctrl+C; stop Azurite when
-both apps have finished. Graph access cannot be exercised offline.
+Graph access and settings in place, run `dotnet build` and `func start` from
+the `src` directory. This is the same host used by the webhook. Stop it with
+Ctrl+C and stop Azurite when finished. Graph access cannot be exercised offline.
 
 The processor accepts ZIP containing one XML file, gzip or plain XML. It
 limits each compressed attachment to 5 MiB, expanded content to 20 MiB and
