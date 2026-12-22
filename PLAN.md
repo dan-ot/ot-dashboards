@@ -267,6 +267,7 @@ end-to-end verification exists yet.
 
 ### Security and identity
 
+- ~~Use DefaultAzureCredential for Graph and identity-based storage access.~~
 - [ ] Implement and verify least-privilege identities, scopes and network rules.
 - [ ] Verify webhook identity and resource validation with human-authored tests.
 - [ ] Analyze sanitized Microsoft and Google samples and trusted Microsoft 365
@@ -288,7 +289,7 @@ end-to-end verification exists yet.
 
 ### Local development
 
-- ~~Ignore root-level Azurite database files.~~
+- ~~Document DefaultAzureCredential setup for local and Azure environments.~~
 - [ ] Provide and document local configuration, startup, initialization and
   shutdown for each app, including safe Azurite defaults.
 - [ ] Verify local storage behavior and separately validate Azure RBAC and
@@ -298,9 +299,7 @@ end-to-end verification exists yet.
 
 ### DMARC mail webhook
 
-- ~~Implement Graph validation and durable notification queueing.~~
-- ~~Define the versioned message contract and document local operation.~~
-- ~~Build the F# Functions app.~~
+- ~~Replace mutable request-body reading with a local recursive function.~~
 - [ ] Verify queue delivery and failure behavior with human-authored tests.
 - [ ] Validate real Graph notification formats, cold starts and deployed hosting.
 

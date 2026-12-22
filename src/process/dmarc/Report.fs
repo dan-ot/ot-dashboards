@@ -36,7 +36,8 @@ module Report =
             reject "Attachment is empty or exceeds the compressed size limit."
         let limit = min maxExpandedBytes (content.Length * 100)
         use input = new MemoryStream(content, false)
-        if name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) then
+        match name with
+        | _ when name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ->
             use archive = new ZipArchive(input, ZipArchiveMode.Read)
             if archive.Entries.Count <> 1 then
                 reject "A ZIP archive must contain exactly one XML file."
@@ -48,12 +49,12 @@ module Report =
                 reject "ZIP archive exceeds the expanded size or compression ratio limit."
             use stream = entry.Open()
             readBounded stream limit cancellationToken
-        elif name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) then
+        | _ when name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ->
             use stream = new GZipStream(input, CompressionMode.Decompress)
             readBounded stream limit cancellationToken
-        elif name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) then
+        | _ when name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) ->
             content
-        else
+        | _ ->
             reject "Unsupported attachment type."
 
     let private children name (element: XElement) =

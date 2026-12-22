@@ -5,6 +5,7 @@ open System.Text.Json
 open System.Threading
 open Azure
 open Azure.Data.Tables
+open Azure.Identity
 
 module Storage =
     let private clients () =
@@ -17,7 +18,7 @@ module Storage =
                 let endpoint = Uri(uri, UriKind.Absolute)
                 if endpoint.Scheme <> Uri.UriSchemeHttps then
                     invalidOp "TableServiceUri must use HTTPS."
-                TableServiceClient(endpoint, Domain.graphCredential ())
+                TableServiceClient(endpoint, DefaultAzureCredential())
             | _ -> invalidOp "Configure exactly one of TableConnectionString or TableServiceUri."
         service.GetTableClient(Domain.required "ReportsTableName"),
         service.GetTableClient(Domain.required "RecordsTableName")

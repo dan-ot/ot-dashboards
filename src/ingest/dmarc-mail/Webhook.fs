@@ -118,7 +118,7 @@ module private Notifications =
             let uri = Uri(serviceUri, UriKind.Absolute)
             if uri.Scheme <> Uri.UriSchemeHttps then
                 invalidOp "IngestionQueueServiceUri must use HTTPS."
-            QueueClient(Uri(uri, queueName), ManagedIdentityCredential(ManagedIdentityCredentialOptions()), options)
+            QueueClient(Uri(uri, queueName), DefaultAzureCredential(), options)
         | _ -> invalidOp "Configure exactly one of IngestionQueueConnectionString or IngestionQueueServiceUri."
 
     let queueClient = lazy (createQueueClient ())

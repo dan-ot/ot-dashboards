@@ -5,8 +5,6 @@ open System.Security.Cryptography
 open System.Text
 open System.Text.Json
 open System.Text.RegularExpressions
-open Azure.Core
-open Azure.Identity
 
 module Domain =
     type Source =
@@ -92,9 +90,3 @@ module Domain =
         if text "eventId" root <> hashString identity then
             invalidArg "message" "Queue message has an invalid event ID."
         { TenantId = tenantId; MailboxId = mailboxId; MessageId = messageId }
-
-    let graphCredential () : TokenCredential =
-        match Environment.GetEnvironmentVariable("GraphCredential") with
-        | null | "" | "managedidentity" -> ManagedIdentityCredential(ManagedIdentityCredentialOptions())
-        | "azurecli" -> AzureCliCredential()
-        | _ -> invalidOp "GraphCredential must be managedidentity or azurecli."

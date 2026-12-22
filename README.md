@@ -124,6 +124,12 @@ Configure both queue connections to use the same storage account and queue.
 
 ### Identity, mailbox and network access
 
+- **Credential selection:** Graph and identity-based Queue and Table SDK
+  clients use `DefaultAzureCredential`. It tries credential sources in order;
+  environment credentials can take precedence over managed identity and
+  developer sign-ins. Each client selects its credential independently.
+  Remove the old `GraphCredential` setting: it is no longer used. See the
+  [credential chain documentation](https://learn.microsoft.com/dotnet/azure/sdk/authentication/credential-chains).
 - **Offline development:** Azurite alone can support local storage work; it
   does not emulate Microsoft Graph, Entra ID or real mailbox delivery.
   Standalone parser and storage workflows should use sanitized, synthetic
@@ -131,9 +137,17 @@ Configure both queue connections to use the same storage account and queue.
 - **Live mailbox integration:** Internet access, a Microsoft 365 tenant and a
   designated development mailbox are required. An administrator must grant
   the development application identity appropriately scoped Exchange
-  `Application Mail.Read` access. Do not assume a developer's personal
-  sign-in or a production managed identity automatically grants local Graph
-  app-only access. See the processor settings below.
+  `Application Mail.Read` access with administrator consent. For example,
+  configure a development service principal for `EnvironmentCredential`
+  with `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
+  `AZURE_CLIENT_CERTIFICATE_PATH` (a PEM or PFX containing the certificate
+  and private key), and set
+  `AZURE_TOKEN_CREDENTIALS=EnvironmentCredential` to select it. Protect the
+  certificate and any password outside the repository. Alternatively, sign
+  Azure CLI in as the appropriately scoped development application and set
+  `AZURE_TOKEN_CREDENTIALS=AzureCliCredential`. A developer's personal
+  sign-in does not provide app-only mailbox access. Verify the selected
+  identity can access the designated mailbox before processing.
 - **Graph webhook delivery:** Graph requires a publicly reachable HTTPS
   endpoint; `localhost` alone cannot receive its notifications. Live local
   webhook validation therefore needs an approved HTTPS tunnel or a deployed
@@ -149,10 +163,37 @@ Configure both queue connections to use the same storage account and queue.
   before claiming end-to-end authorization works. Power BI and Excel
   compatibility with that path is still unverified.
 - **Optional Azure access:** If using real Azure Storage or other Azure
-  services, use an approved development account, sign in with an
-  implementation-supported tool such as Azure CLI, and obtain the necessary
-  scoped data permissions. Network restrictions and Azure charges may apply;
-  do not point local runs at production resources by default.
+  services, grant the selected development identity scoped storage data
+  permissions. For storage-only work, an approved developer account signed in
+  with `az login` can be used; constrain the chain with
+  `AZURE_TOKEN_CREDENTIALS=AzureCliCredential` if appropriate. Network
+  restrictions and Azure charges may apply; do not point local runs at
+  production resources by default.
+
+### Azure environment identity
+
+Enable the Function App's managed identity and grant it the required Graph
+application permissions and administrator consent, with Exchange mailbox
+access scoped to the intended mailbox. Grant Queue and Table data-plane roles
+at the narrowest practical scope; the webhook must send messages, the queue
+trigger must process messages and handle the poison queue, and the processor
+must read and write the existing tables.
+
+Set `AZURE_TOKEN_CREDENTIALS=ManagedIdentityCredential` in the Function App
+settings to restrict the SDK credential chain to managed identity and avoid
+unexpected environment or developer credentials. This setting requires
+Azure.Identity 1.15.0 or later. System-assigned identity is used by default;
+for a user-assigned identity, attach it to the app and set `AZURE_CLIENT_ID`
+to its client ID. Do not configure conflicting service-principal credentials.
+The Functions host's queue trigger and host storage connections have their
+own identity-based connection settings and permissions; the SDK setting does
+not replace them. For a user-assigned identity, configure the trigger's
+`IngestionQueueConnection__credential=managedidentity` and
+`IngestionQueueConnection__clientId` separately. See the
+[Functions identity-based connection guidance](https://learn.microsoft.com/azure/azure-functions/functions-reference#configure-an-identity-based-connection)
+and [host storage guidance](https://learn.microsoft.com/azure/azure-functions/functions-reference#connecting-to-host-storage-with-an-identity).
+Verify identity, permissions and networking in an isolated Azure environment
+before deployment.
 
 ### DMARC mail webhook
 
@@ -167,8 +208,8 @@ In the shared local settings, set:
 - `IngestionQueueName`: an existing Azure Storage Queue name.
 - `IngestionQueueConnectionString`: a local emulator connection string, or
   omit it and set `IngestionQueueServiceUri` to the HTTPS queue service
-  endpoint for the app's system-assigned managed identity. Grant that identity
-  the minimum queue data-plane role needed to add messages.
+  endpoint for `DefaultAzureCredential`. Grant the selected identity the
+  minimum queue data-plane role needed to add messages.
 - `AzureWebJobsStorage`: the Functions host storage connection. Production
   host storage identity and permissions must be configured separately.
 
@@ -217,19 +258,17 @@ In the shared local settings, set:
 - `GraphTenantId` and `GraphMailboxId`: the same IDs configured on the
   webhook. The processor rejects queue references to a different tenant or
   mailbox.
-- `GraphCredential`: `managedidentity` (default) for Azure or `azurecli`
-  for explicitly configured local development. The Graph principal needs
-  Exchange-scoped application `Mail.Read` access. For local app-only access,
-  sign the Azure CLI in as the appropriately scoped development application;
-  ordinary user sign-in does not establish app-only mailbox access.
+- Graph authentication uses `DefaultAzureCredential`; configure an
+  appropriately scoped application identity as described above.
 - `DmarcPolicyDomain`: the expected reported domain.
 - `AllowUnverifiedReporters`: `true` only for isolated development samples.
   Leaving it false fails processing; enable the function only after deciding
   to use the stub.
 - `TableConnectionString`: local Azurite storage, or omit it and set
   `TableServiceUri` to an HTTPS Table service endpoint. The latter uses the
-  credential selected by `GraphCredential` and requires Table data write
-  access. `ReportsTableName` and `RecordsTableName` name existing tables.
+  identity selected by `DefaultAzureCredential` and requires Table data read
+  and write access. `ReportsTableName` and `RecordsTableName` name existing
+  tables.
 
 Start Azurite and create the queue as above. Create the tables, for example
 with `az storage table create --name DmarcReports --connection-string "UseDevelopmentStorage=true"`

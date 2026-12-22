@@ -6,13 +6,14 @@ open System.Net.Http
 open System.Net.Http.Headers
 open System.Threading
 open Azure.Core
+open Azure.Identity
 open Microsoft.Azure.Functions.Worker
 open Microsoft.Extensions.Logging
 open Microsoft.Graph
 open Microsoft.Graph.Models
 
 module private Graph =
-    let credential = lazy (Domain.graphCredential ())
+    let credential = lazy (DefaultAzureCredential())
     let client = lazy (new GraphServiceClient(credential.Value))
     let http = new HttpClient(new HttpClientHandler(AllowAutoRedirect = false), Timeout = Timeout.InfiniteTimeSpan)
 
