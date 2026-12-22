@@ -19,7 +19,7 @@ module private Graph =
 
     let getMessage (source: Domain.Source) (cancellationToken: CancellationToken) =
         client.Value.Users.[source.MailboxId.ToString("D")].Messages.[source.MessageId].GetAsync(
-            (fun config -> config.QueryParameters.Select <- [| "receivedDateTime" |]),
+            (fun config -> config.QueryParameters.Select <- [| "receivedDateTime"; "from"; "internetMessageHeaders" |]),
             cancellationToken)
 
     let getAttachments (source: Domain.Source) (cancellationToken: CancellationToken) =
@@ -65,8 +65,6 @@ type Processor(logger: ILogger<Processor>) =
         [<QueueTrigger("%IngestionQueueName%", Connection = "IngestionQueueConnection")>] message: string,
         context: FunctionContext) =
         task {
-            if not (String.Equals(Environment.GetEnvironmentVariable("AllowUnverifiedReporters"), "true", StringComparison.OrdinalIgnoreCase)) then
-                invalidOp "Reporter verification is not implemented. Processing is disabled unless AllowUnverifiedReporters is explicitly true."
             let source = Domain.parseEnvelope message
             let policyDomain = Domain.required "DmarcPolicyDomain"
             use timeout = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken)
@@ -74,6 +72,7 @@ type Processor(logger: ILogger<Processor>) =
             let! mail = Graph.getMessage source timeout.Token
             if isNull mail || not mail.ReceivedDateTime.HasValue then
                 invalidOp "Graph returned a message without a receipt time."
+            let evidence = Authentication.verify mail
             let! attachments = Graph.getAttachments source timeout.Token
             if isNull attachments || isNull attachments.Value || not (String.IsNullOrEmpty(attachments.OdataNextLink)) then
                 invalidOp "Graph returned an invalid or oversized attachment list."
@@ -90,7 +89,7 @@ type Processor(logger: ILogger<Processor>) =
                         raise (InvalidDataException("Attachment exceeds the compressed size limit or is empty."))
                     let! bytes = Graph.download source file.Id timeout.Token
                     let report = Report.parse policyDomain file.Name bytes timeout.Token
-                    do! Storage.save report mail.ReceivedDateTime.Value timeout.Token
+                    do! Storage.save report evidence mail.ReceivedDateTime.Value timeout.Token
                 | _ -> raise (InvalidDataException("Unsupported or incomplete message attachment."))
-            logger.LogWarning("Processed DMARC report attachments with reporter verification disabled.")
+            logger.LogInformation("Processed DMARC report attachments from an approved reporter.")
         }

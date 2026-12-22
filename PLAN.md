@@ -267,12 +267,14 @@ end-to-end verification exists yet.
 
 ### Security and identity
 
-- ~~Use DefaultAzureCredential for Graph and identity-based storage access.~~
 - [ ] Implement and verify least-privilege identities, scopes and network rules.
 - [ ] Verify webhook identity and resource validation with human-authored tests.
-- [ ] Analyze sanitized Microsoft and Google samples and trusted Microsoft 365
-  authentication headers; implement reporter allowlisting and remove the
-  development-only unverified-reporter opt-in.
+- [ ] Establish a trustworthy Microsoft 365 authentication-result boundary,
+  including forwarding and spoofed header handling.
+- ~~Implement reporter authentication in the DMARC processor using
+  project-local, manually maintained reporter validation settings.~~
+- [ ] Verify reporter authentication against approved and rejected examples
+  with human-authored tests before enabling the processor.
 - [ ] Verify user and service identity authorization and denial of invalid or
   unauthorized tokens.
 - [ ] Document any remaining manual approval or configuration steps.

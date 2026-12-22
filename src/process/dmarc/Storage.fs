@@ -25,7 +25,7 @@ module Storage =
 
     let private tableClients = lazy (clients ())
 
-    let save (report: Domain.Report) (receivedAt: DateTimeOffset) (cancellationToken: CancellationToken) =
+    let save (report: Domain.Report) (evidence: Authentication.Evidence) (receivedAt: DateTimeOffset) (cancellationToken: CancellationToken) =
         task {
             let reports, records = tableClients.Value
             let identity = JsonSerializer.Serialize([| report.Organization; report.ReportId; report.Domain |])
@@ -41,7 +41,10 @@ module Storage =
             metadata.Add("ContentHash", report.ContentHash)
             metadata.Add("RecordCount", report.Records.Length)
             metadata.Add("NextRecordIndex", 0)
-            metadata.Add("ReporterVerified", false)
+            metadata.Add("ReporterVerified", true)
+            metadata.Add("AuthenticatedSender", evidence.Sender)
+            metadata.Add("AuthenticatedFromDomain", evidence.FromDomain)
+            metadata.Add("AuthenticatedDkimDomain", evidence.DkimDomain)
             metadata.Add("Status", "Pending")
             try
                 let! _ = reports.AddEntityAsync(metadata, cancellationToken)

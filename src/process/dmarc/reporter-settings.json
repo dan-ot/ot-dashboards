@@ -1,0 +1,15 @@
+{
+  "mailFlowVerified": false,
+  "reporters": [
+    {
+      "sender": "noreply-dmarc-support@google.com",
+      "fromDomain": "google.com",
+      "dkimDomain": "google.com"
+    },
+    {
+      "sender": "dmarcreport@microsoft.com",
+      "fromDomain": "microsoft.com",
+      "dkimDomain": "notification.microsoft.com"
+    }
+  ]
+}

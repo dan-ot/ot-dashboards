@@ -12,7 +12,6 @@
     "IngestionQueueConnectionString": "UseDevelopmentStorage=true",
     "IngestionQueueConnection": "UseDevelopmentStorage=true",
     "DmarcPolicyDomain": "",
-    "AllowUnverifiedReporters": "false",
     "TableConnectionString": "UseDevelopmentStorage=true",
     "ReportsTableName": "DmarcReports",
     "RecordsTableName": "DmarcRecords"

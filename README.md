@@ -239,12 +239,35 @@ deployed identity, network restrictions, Graph delivery or cold-start timing.
 ### DMARC processor
 
 The queue-triggered function source is in [src/process/dmarc](src/process/dmarc).
-**Reporter authentication is not implemented. Do not use this processor with
-production mail or treat its output as trusted.** The function rejects work
-unless `AllowUnverifiedReporters` is explicitly `true`; that switch is for
-an isolated development environment only. Every saved report is marked
-`ReporterVerified = false`. Until authentication is implemented, disable the
-function rather than pointing it at a live queue.
+**Do not use this processor with production mail yet.** The authentication
+checks assume original inbound messages are delivered directly through
+Microsoft 365 and cannot be inserted or modified by untrusted mailbox writers.
+The samples do not establish that the tenant's mail flow protects the
+authentication header from spoofing. Validate that boundary and exercise
+approved, spoofed, forwarded and missing-header messages before enabling
+the processor; keep it disabled if the boundary cannot be established.
+
+The processor fetches the sender and internet headers through Graph before
+retrieving attachments. It requires exactly one From and one
+`Authentication-Results` header, matching Graph's sender to an approved
+address, and an `mx.microsoft.com` result with DMARC pass for the configured
+From domain and DKIM pass for the configured DKIM domain. Missing, ambiguous
+and unexpected results fail processing. This is intentionally conservative:
+forwarded messages and other legitimate formats can be rejected. ARC results
+and sender-supplied headers are not independently trusted.
+
+Manually maintain approved senders and their exact domains in
+[reporter-settings.json](src/process/dmarc/reporter-settings.json); the file
+is copied to the build and publish output. The included Google and Microsoft
+entries reflect the reviewed samples, including Microsoft's different DKIM
+domain. Review these entries before use. The `mailFlowVerified` setting defaults
+to `false` and prevents processing; set it to `true` only after verifying the
+stated mail-flow boundary, including that forged authentication results cannot
+be accepted as the receiving tenant's own result. Changing this file requires
+rebuilding and redeploying the app. Newly saved reports record the sender, domains and
+`ReporterVerified = true` after these checks; existing unverified reports are
+not upgraded automatically. This flag is meaningful only if the stated
+mailbox and header trust assumptions have been verified.
 
 In the shared local settings, set:
 
@@ -261,9 +284,6 @@ In the shared local settings, set:
 - Graph authentication uses `DefaultAzureCredential`; configure an
   appropriately scoped application identity as described above.
 - `DmarcPolicyDomain`: the expected reported domain.
-- `AllowUnverifiedReporters`: `true` only for isolated development samples.
-  Leaving it false fails processing; enable the function only after deciding
-  to use the stub.
 - `TableConnectionString`: local Azurite storage, or omit it and set
   `TableServiceUri` to an HTTPS Table service endpoint. The latter uses the
   identity selected by `DefaultAzureCredential` and requires Table data read
