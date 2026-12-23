@@ -306,12 +306,14 @@ end-to-end verification exists yet.
 
 - [ ] Verify queue delivery and failure behavior with human-authored tests.
 - [ ] Validate real Graph notification formats, cold starts and deployed hosting.
-- ~~Add durable lifecycle-event handling and subscription reauthorization.~~
-- ~~Automatically recreate removed subscriptions and recover missed Inbox
-  messages using shared Azure storage, without relying on local files.~~
-- ~~Document lifecycle setup, recovery prerequisites and operational limits.~~
 - [ ] Manually validate lifecycle delivery, recreation and Inbox recovery in
   Azure, including expired delta-checkpoint handling.
+
+### Shared queue configuration
+
+- ~~Use and document one `IngestionQueueConnection` setting family for the
+  webhook producer and queue-triggered processor, including local and Azure
+  identity-based configuration.~~
 
 ### DMARC processing
 

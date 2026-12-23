@@ -186,11 +186,12 @@ unexpected environment or developer credentials. This setting requires
 Azure.Identity 1.15.0 or later. System-assigned identity is used by default;
 for a user-assigned identity, attach it to the app and set `AZURE_CLIENT_ID`
 to its client ID. Do not configure conflicting service-principal credentials.
-The Functions host's queue trigger and host storage connections have their
-own identity-based connection settings and permissions; the SDK setting does
-not replace them. For a user-assigned identity, configure the trigger's
+The queue trigger and webhook queue producer share the
+`IngestionQueueConnection` setting family, including its identity-based
+connection settings. For a user-assigned identity, configure
 `IngestionQueueConnection__credential=managedidentity` and
-`IngestionQueueConnection__clientId` separately. See the
+`IngestionQueueConnection__clientId`. The Functions host storage connection
+`AzureWebJobsStorage` remains separate. See the
 [Functions identity-based connection guidance](https://learn.microsoft.com/azure/azure-functions/functions-reference#configure-an-identity-based-connection)
 and [host storage guidance](https://learn.microsoft.com/azure/azure-functions/functions-reference#connecting-to-host-storage-with-an-identity).
 Verify identity, permissions and networking in an isolated Azure environment
@@ -213,12 +214,46 @@ In the shared local settings, set:
   `TableConnectionString` or `TableServiceUri` as for the processor, and
   grant the Function identity read and write access to this table.
 - `IngestionQueueName`: an existing Azure Storage Queue name.
-- `IngestionQueueConnectionString`: a local emulator connection string, or
-  omit it and set `IngestionQueueServiceUri` to the HTTPS queue service
-  endpoint for `DefaultAzureCredential`. Grant the selected identity the
-  minimum queue data-plane role needed to add messages.
+- `IngestionQueueConnection`: use the local emulator connection string, or
+  omit it and set `IngestionQueueConnection__queueServiceUri` to the HTTPS
+  queue service endpoint (without a queue path) for identity-based access.
+  Optionally set `IngestionQueueConnection__credential=managedidentity` and
+  `IngestionQueueConnection__clientId` for a user-assigned identity. These
+  settings are shared with the queue trigger. Grant the selected identity
+  the minimum queue data-plane role needed to add messages.
 - `AzureWebJobsStorage`: the Functions host storage connection. Production
   host storage identity and permissions must be configured separately.
+
+The [local settings example](src/local.settings.example.json) uses a flat
+`IngestionQueueConnection` connection string for Azurite. For identity-based
+access, replace that setting with the nested keys written using double
+underscores in `local.settings.json`:
+
+```json
+{
+  "Values": {
+    "IngestionQueueName": "dmarc-ingest",
+    "IngestionQueueConnection__queueServiceUri": "https://<storage-account>.queue.core.windows.net"
+  }
+}
+```
+
+For a local run, omit `__credential` and `__clientId` to use
+`DefaultAzureCredential` (for example, your signed-in Azure CLI identity).
+In the Azure portal, open the Function App's **Settings > Environment
+variables** and add these as individual application settings:
+
+- `IngestionQueueName` = `dmarc-ingest`
+- `IngestionQueueConnection__queueServiceUri` =
+  `https://<storage-account>.queue.core.windows.net`
+- `IngestionQueueConnection__credential` = `managedidentity`
+- For a user-assigned identity only,
+  `IngestionQueueConnection__clientId` = its client ID. Attach that identity
+  to the Function App.
+
+Grant the identity the required Storage Queue data permissions, then save the
+settings. Do not also set the flat `IngestionQueueConnection` value in
+identity-based mode.
 
 Start Azurite, create the queue (for example with
 `az storage queue create --name dmarc-ingest --connection-string "UseDevelopmentStorage=true"`),
@@ -299,10 +334,11 @@ In the shared local settings, set:
 - `AzureWebJobs.ProcessDmarcMail.Disabled`: the example is `true`. Change
   it to `false` only when intentionally processing development samples.
 - `IngestionQueueName` and `IngestionQueueConnection`: the same queue and
-  storage used by the webhook. For Azure managed identity, omit the
-  connection string and configure the Functions identity-based connection
-  `IngestionQueueConnection__queueServiceUri`; grant the queue data-plane
-  permissions needed for processing and the poison queue.
+  connection settings used by the webhook. For Azure managed identity, omit
+  the connection string and configure
+  `IngestionQueueConnection__queueServiceUri` with the HTTPS queue service
+  endpoint (without a queue path); grant the shared identity the queue
+  data-plane permissions needed for processing and the poison queue.
 - `GraphTenantId` and `GraphMailboxId`: the same IDs configured on the
   webhook. The processor rejects queue references to a different tenant or
   mailbox.

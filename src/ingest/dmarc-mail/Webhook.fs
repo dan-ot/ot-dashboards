@@ -8,6 +8,7 @@ open System.Text
 open System.Text.Json
 open System.Text.RegularExpressions
 open Azure
+open Azure.Core
 open Azure.Identity
 open Azure.Storage.Queues
 open Azure.Storage.Queues.Models
@@ -118,17 +119,32 @@ module Notifications =
 
     let createQueueClient () =
         let queueName = requiredSetting "IngestionQueueName"
-        let connection = Environment.GetEnvironmentVariable("IngestionQueueConnectionString")
-        let serviceUri = Environment.GetEnvironmentVariable("IngestionQueueServiceUri")
+        let connection = Environment.GetEnvironmentVariable("IngestionQueueConnection")
+        let serviceUri = Environment.GetEnvironmentVariable("IngestionQueueConnection__queueServiceUri")
+        let rawCredentialMode = Environment.GetEnvironmentVariable("IngestionQueueConnection__credential")
+        let credentialMode = if isNull rawCredentialMode then "" else rawCredentialMode.Trim()
+        let clientId = Environment.GetEnvironmentVariable("IngestionQueueConnection__clientId")
         let options = QueueClientOptions(MessageEncoding = QueueMessageEncoding.Base64)
         match String.IsNullOrWhiteSpace(connection), String.IsNullOrWhiteSpace(serviceUri) with
         | false, true -> QueueClient(connection, queueName, options)
         | true, false ->
             let uri = Uri(serviceUri, UriKind.Absolute)
             if uri.Scheme <> Uri.UriSchemeHttps then
-                invalidOp "IngestionQueueServiceUri must use HTTPS."
-            QueueClient(Uri(uri, queueName), DefaultAzureCredential(), options)
-        | _ -> invalidOp "Configure exactly one of IngestionQueueConnectionString or IngestionQueueServiceUri."
+                invalidOp "IngestionQueueConnection__queueServiceUri must use HTTPS."
+            if uri.AbsolutePath <> "/" || not (String.IsNullOrEmpty(uri.Query)) || not (String.IsNullOrEmpty(uri.Fragment)) then
+                invalidOp "IngestionQueueConnection__queueServiceUri must be a queue service endpoint without a path, query, or fragment."
+            let credential: TokenCredential =
+                match credentialMode, String.IsNullOrWhiteSpace(clientId) with
+                | "", true -> DefaultAzureCredential()
+                | "", false ->
+                    invalidOp "Set IngestionQueueConnection__credential=managedidentity when IngestionQueueConnection__clientId is specified."
+                | value, true when String.Equals(value, "managedidentity", StringComparison.OrdinalIgnoreCase) ->
+                    ManagedIdentityCredential(ManagedIdentityId.SystemAssigned)
+                | value, false when String.Equals(value, "managedidentity", StringComparison.OrdinalIgnoreCase) ->
+                    ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId))
+                | _ -> invalidOp "IngestionQueueConnection__credential must be managedidentity when specified."
+            QueueClient(Uri(uri, queueName), credential, options)
+        | _ -> invalidOp "Configure exactly one of IngestionQueueConnection or IngestionQueueConnection__queueServiceUri."
 
     let queueClient = lazy (createQueueClient ())
 
