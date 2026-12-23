@@ -5,7 +5,9 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="ingest/dmarc-mail/SubscriptionState.fs" />
     <Compile Include="ingest/dmarc-mail/Webhook.fs" />
+    <Compile Include="ingest/dmarc-mail/SubscriptionMaintenance.fs" />
     <Compile Include="process/dmarc/Domain.fs" />
     <Compile Include="process/dmarc/Authentication.fs" />
     <Compile Include="process/dmarc/Report.fs" />
@@ -23,6 +25,7 @@
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.0.7" />
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Http" Version="3.3.0" />
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Storage.Queues" Version="5.5.6" />
+    <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Timer" Version="4.3.1" />
   </ItemGroup>
   <ItemGroup>
     <None Update="host.json">

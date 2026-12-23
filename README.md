@@ -75,10 +75,11 @@ See [PLAN.md](PLAN.md) for queue routing and deployment details, and
 
 ## Local Environment
 
-**Status:** the DMARC mail webhook and an initial queue processor are
-implemented. Reporter authentication is stubbed, and real Graph delivery,
-report samples and Table persistence remain unverified. Subscription
-management, the reporting interface and deployment are not yet implemented.
+**Status:** the DMARC mail webhook, subscription maintenance and an initial
+queue processor are implemented. Reporter authentication is stubbed, and
+real Graph delivery, recovery, report samples and Table persistence remain
+unverified. The reporting interface and infrastructure provisioning are not
+yet implemented.
 
 ### Tools
 
@@ -200,11 +201,17 @@ before deployment.
 The webhook source is in [src/ingest/dmarc-mail](src/ingest/dmarc-mail).
 In the shared local settings, set:
 
-- `GraphTenantId`, `GraphMailboxId` and `GraphSubscriptionId`: tenant,
-  monitored mailbox object ID and current subscription ID as GUIDs.
-- `GraphClientState`: the same secret used to create the subscription. Use
-  a cryptographically random value of 32 to 255 characters; length alone does
+- `GraphTenantId` and `GraphMailboxId`: tenant and monitored mailbox object
+  IDs as GUIDs. `GraphSubscriptionId` is no longer used.
+- `GraphClientState`: use a cryptographically random value of 32 to 128
+  characters; length alone does
   not ensure entropy. Store production values in an approved secret store.
+- `GraphNotificationUrl`: the publicly reachable HTTPS URL ending in
+  `/api/graph/mail`, without a query string.
+- `GraphStateTableName`: an existing Azure Table used for subscription state,
+  lifecycle events and the Inbox delta checkpoint. Configure
+  `TableConnectionString` or `TableServiceUri` as for the processor, and
+  grant the Function identity read and write access to this table.
 - `IngestionQueueName`: an existing Azure Storage Queue name.
 - `IngestionQueueConnectionString`: a local emulator connection string, or
   omit it and set `IngestionQueueServiceUri` to the HTTPS queue service
@@ -221,14 +228,32 @@ the method used to start it. Queue contents can be inspected with Azure
 Storage Explorer. A `404` from the queue means it has not been created or the
 configured queue name/connection is wrong.
 
-Configure Graph for **created** messages without resource data and with the
-same client state. The subscription ID must be configured after creation;
-the endpoint accepts the validation handshake before that ID is available.
-This initial implementation supports Graph's slash and OData-key mailbox
-message resource forms, using the mailbox object ID. Verify the actual payload
-from the intended subscription before relying on delivery. The endpoint does
-not implement lifecycle notifications, subscription renewal, reconciliation,
-or IP restrictions.
+The `GraphSubscriptionMaintenance` timer creates an Inbox-only subscription
+for **created** messages without resource data, using the same endpoint for
+change and lifecycle notifications. It adds an instance query parameter to
+the configured URL and stores the subscription ID in the state table. The
+identity selected by `DefaultAzureCredential` must be authorized to create,
+renew and read the subscription and mailbox. Remove the old manually created
+subscription separately; existing subscriptions cannot be updated to add a
+lifecycle URL. Do not change the client-state secret or notification URL
+without replacing the existing subscription and resetting its state.
+
+The timer runs every five minutes. It renews and reauthorizes subscriptions,
+recreates removed or expired subscriptions, and uses Inbox delta queries to
+enqueue missed messages. The first synchronization establishes a baseline
+without replaying existing mail; mail received during this initial baseline
+can be missed. Subsequent synchronization can enqueue duplicates. Lifecycle
+events are stored before acknowledgement and retried on later timer runs.
+When Graph rejects an expired delta checkpoint, the Function logs an error
+and starts a new baseline on the next run; messages in the gap may be missed.
+Monitor Function errors, timer execution and queue processing; automatic
+alerting and IP restrictions are not implemented. The example settings
+disable the timer until an explicitly configured development environment is
+ready.
+
+The webhook accepts Graph's slash and OData-key mailbox message resource
+forms, using the mailbox object ID. Verify actual notification payloads and
+recovery behavior in the intended environment before relying on delivery.
 
 The function validates each notification before sending any batch item,
 returns `202` only after all queue sends succeed, and returns a failure if

@@ -15,7 +15,7 @@ open Microsoft.Azure.Functions.Worker
 open Microsoft.Azure.Functions.Worker.Http
 open Microsoft.Extensions.Logging
 
-module private Notifications =
+module Notifications =
     type Settings =
         { TenantId: Guid
           MailboxId: Guid
@@ -44,13 +44,13 @@ module private Notifications =
         | true, id when id <> Guid.Empty -> id
         | _ -> invalidOp $"Setting {name} must be a non-empty GUID."
 
-    let settings () =
+    let settings subscriptionId =
         let state = requiredSetting "GraphClientState"
-        if state.Length < 32 || state.Length > 255 then
-            invalidOp "GraphClientState must contain between 32 and 255 characters."
+        if state.Length < 32 || state.Length > 128 then
+            invalidOp "GraphClientState must contain between 32 and 128 characters."
         { TenantId = guidSetting "GraphTenantId"
           MailboxId = guidSetting "GraphMailboxId"
-          SubscriptionId = guidSetting "GraphSubscriptionId"
+          SubscriptionId = subscriptionId
           ClientState = state }
 
     let property (name: string) (element: JsonElement) =
@@ -84,27 +84,36 @@ module private Notifications =
             && matchesGuid mailboxId m.Groups.["mailbox"].Value
             && String.Equals(messageId, m.Groups.["message"].Value, StringComparison.Ordinal))
 
+    let validIdentity (config: Settings) item =
+        match stringProperty "subscriptionId" item, stringProperty "tenantId" item, stringProperty "clientState" item with
+        | Some subscription, Some tenant, Some state ->
+            matchesGuid config.SubscriptionId subscription
+            && matchesGuid config.TenantId tenant
+            && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(config.ClientState), Encoding.UTF8.GetBytes(state))
+        | _ -> false
+
+    let envelope (config: Settings) id =
+        let tenantId = config.TenantId.ToString("D")
+        let mailboxId = config.MailboxId.ToString("D")
+        let identity = String.concat "\n" [ tenantId; mailboxId; id ]
+        let eventId = SHA256.HashData(Encoding.UTF8.GetBytes(identity)) |> Convert.ToHexString |> fun s -> s.ToLowerInvariant()
+        { messageType = "dmarc.mail.received"
+          schemaVersion = 1
+          eventId = eventId
+          source = { tenantId = tenantId; mailboxId = mailboxId; messageId = id } }
+
     let validate (config: Settings) (item: JsonElement) =
         let resourceData = property "resourceData" item
         let messageId = resourceData |> Option.bind (stringProperty "id")
         match stringProperty "subscriptionId" item, stringProperty "tenantId" item,
               stringProperty "clientState" item, stringProperty "changeType" item,
               stringProperty "resource" item, messageId with
-        | Some subscription, Some tenant, Some state, Some "created", Some resource, Some id
-            when matchesGuid config.SubscriptionId subscription
-                 && matchesGuid config.TenantId tenant
-                 && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(config.ClientState), Encoding.UTF8.GetBytes(state))
+        | Some _, Some _, Some _, Some "created", Some resource, Some id
+            when validIdentity config item
                  && id.Length <= 1024
                  && Regex.IsMatch(id, @"^[A-Za-z0-9_+=/-]+$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1.0))
                  && validResource config.MailboxId id resource ->
-            let tenantId = config.TenantId.ToString("D")
-            let mailboxId = config.MailboxId.ToString("D")
-            let identity = String.concat "\n" [ tenantId; mailboxId; id ]
-            let eventId = SHA256.HashData(Encoding.UTF8.GetBytes(identity)) |> Convert.ToHexString |> fun s -> s.ToLowerInvariant()
-            Some { messageType = "dmarc.mail.received"
-                   schemaVersion = 1
-                   eventId = eventId
-                   source = { tenantId = tenantId; mailboxId = mailboxId; messageId = id } }
+            Some (envelope config id)
         | _ -> None
 
     let createQueueClient () =
@@ -136,7 +145,15 @@ type Webhook(logger: ILogger<Webhook>) =
                 do! response.WriteStringAsync(token)
                 return response
             else
-                let config = Notifications.settings ()
+                let! state = SubscriptionState.load Threading.CancellationToken.None
+                let subscriptionId =
+                    if not state.HasValue then
+                        logger.LogError("Graph subscription state is not initialized.")
+                        invalidOp "Graph subscription state is not initialized."
+                    match Guid.TryParse(state.Value.GetString("SubscriptionId")) with
+                    | true, id when id <> Guid.Empty -> id
+                    | _ -> invalidOp "Graph subscription state has no valid subscription ID."
+                let config = Notifications.settings subscriptionId
                 use body = new MemoryStream()
                 let buffer = Array.zeroCreate<byte> 8192
                 let mutable reading = true
@@ -154,7 +171,13 @@ type Webhook(logger: ILogger<Webhook>) =
                             match Notifications.property "value" document.RootElement with
                             | Some items when items.ValueKind = JsonValueKind.Array && items.GetArrayLength() > 0 ->
                                 items.EnumerateArray()
-                                |> Seq.map (Notifications.validate config)
+                                |> Seq.map (fun item ->
+                                    match Notifications.stringProperty "lifecycleEvent" item with
+                                    | Some lifecycle when Notifications.validIdentity config item
+                                                          && List.contains lifecycle [ "reauthorizationRequired"; "subscriptionRemoved"; "missed" ] ->
+                                        Some (Choice2Of2 lifecycle)
+                                    | Some _ -> None
+                                    | None -> Notifications.validate config item |> Option.map Choice1Of2)
                                 |> Seq.toList
                                 |> Some
                             | _ -> None
@@ -169,11 +192,16 @@ type Webhook(logger: ILogger<Webhook>) =
                     | Some items ->
                         try
                             for item in items do
-                                let message = JsonSerializer.Serialize(Option.get item)
-                                let! _ = Notifications.queueClient.Value.SendMessageAsync(message)
-                                ()
+                                match Option.get item with
+                                | Choice1Of2 envelope ->
+                                    let message = JsonSerializer.Serialize(envelope)
+                                    let! _ = Notifications.queueClient.Value.SendMessageAsync(message)
+                                    ()
+                                | Choice2Of2 lifecycle ->
+                                    let! _ = SubscriptionState.addLifecycle (config.SubscriptionId.ToString("D")) lifecycle Threading.CancellationToken.None
+                                    ()
                             return request.CreateResponse(HttpStatusCode.Accepted)
                         with :? RequestFailedException as ex ->
-                            logger.LogError("Queue persistence failed with Azure Storage status {Status}.", ex.Status)
+                            logger.LogError("Notification persistence failed with Azure Storage status {Status}.", ex.Status)
                             return request.CreateResponse(HttpStatusCode.ServiceUnavailable)
         }
