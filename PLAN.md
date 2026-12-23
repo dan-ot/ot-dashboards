@@ -283,6 +283,9 @@ end-to-end verification exists yet.
 
 - [ ] Implement one protected GitHub Actions workflow for validation and
   deployment using OIDC.
+- ~~Fix the Function App deployment package and verify its generated
+  function metadata before deployment.~~
+- [ ] Verify function discovery in Azure after deploying the corrected package.
 
 ### Reporting
 

@@ -10,8 +10,8 @@ on:
   workflow_dispatch:
 
 env:
-  AZURE_FUNCTIONAPP_PACKAGE_PATH: '.' # set this to the path to your web app project, defaults to the repository root
-  DOTNET_VERSION: '10.0.x' # set this to the dotnet version to use
+  AZURE_FUNCTIONAPP_PACKAGE_PATH: './output'
+  DOTNET_VERSION: '10.0.x'
 
 jobs:
   build-and-deploy:
@@ -29,12 +29,10 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: 'Resolve Project Dependencies Using Dotnet'
+      - name: 'Publish Function App'
         shell: bash
         run: |
-          pushd './${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}'
-          dotnet build --configuration Release --output ./output
-          popd
+          dotnet publish ./src/DashboardFunctions.fsproj --configuration Release --output '${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}'
       
       - name: Login to Azure
         uses: azure/login@v2
@@ -49,5 +47,5 @@ jobs:
         with:
           app-name: 'dashboard'
           slot-name: 'Production'
-          package: '${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}/output'
+          package: '${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}'
           

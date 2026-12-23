@@ -323,9 +323,11 @@ six-month retention requirement is already enforced.
 
 ## Deployment and manual setup
 
-**Status:** deployment automation and the reporting interface are planned,
-not implemented. The steps below describe the intended setup; there is no
-workflow or deploy command to run yet.
+**Status:** A GitHub Actions workflow publishes the Function project and deploys
+it to the existing `dashboard` Function App using OIDC. It requires the Azure
+login secrets and a compatible, configured Function App. Infrastructure
+provisioning and the reporting interface are not yet implemented; the steps
+below describe the intended complete setup.
 
 The goal is for GitHub Actions to provision Azure resources, configure their
 connections and deploy the apps using infrastructure as code and OpenID
