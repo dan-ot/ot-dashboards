@@ -271,8 +271,9 @@ end-to-end verification exists yet.
 - [ ] Verify webhook identity and resource validation with human-authored tests.
 - [ ] Establish a trustworthy Microsoft 365 authentication-result boundary,
   including forwarding and spoofed header handling.
-- ~~Implement reporter authentication in the DMARC processor using
-  project-local, manually maintained reporter validation settings.~~
+- [ ] Protect the daily reporting endpoint with Entra token validation and
+  reporting authorization without changing the Graph webhook policy.
+- ~~Add the Entra discovery challenge needed by Excel's Web connector.~~
 - [ ] Verify reporter authentication against approved and rejected examples
   with human-authored tests before enabling the processor.
 - [ ] Verify user and service identity authorization and denial of invalid or
@@ -289,6 +290,11 @@ end-to-end verification exists yet.
 
 ### Reporting
 
+- ~~Document administrator setup and the source of each reporting setting.~~
+- [ ] Implement daily DMARC totals for 1-180 UTC dates, including today;
+  assign multi-day reports to their start date and flag them, and return zero
+  counts for dates without reports.
+- [ ] Document the endpoint, configuration, and reporting limitations.
 - [ ] Validate an authenticated read-only interface with the chosen Power BI
   or Excel client and document the connection and refresh procedure.
 

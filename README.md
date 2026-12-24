@@ -75,11 +75,10 @@ See [PLAN.md](PLAN.md) for queue routing and deployment details, and
 
 ## Local Environment
 
-**Status:** the DMARC mail webhook, subscription maintenance and an initial
-queue processor are implemented. Reporter authentication is stubbed, and
-real Graph delivery, recovery, report samples and Table persistence remain
-unverified. The reporting interface and infrastructure provisioning are not
-yet implemented.
+**Status:** the DMARC mail webhook, subscription maintenance, an initial queue
+processor and a daily reporting endpoint are implemented. Real Graph delivery,
+recovery, report samples, Table persistence, reporting authorization and Excel
+refresh remain unverified. Infrastructure provisioning is not yet implemented.
 
 ### Tools
 
@@ -370,7 +369,7 @@ An identical retry is idempotent; a different XML payload with the same
 reporter, report ID and domain is treated as a conflict and fails for
 operator review. The metadata starts as `Pending` and becomes `Complete` only
 after all records are written; periodic checkpoints allow a retry to resume.
-Any future reader must join records to metadata and exclude pending reports.
+The daily reporting reader joins records to metadata and excludes pending reports.
 Fields in Table Storage are untrusted
 data and must be escaped appropriately for displays and spreadsheet exports.
 The authentication-results fields in the report describe reported mail
@@ -387,8 +386,8 @@ six-month retention requirement is already enforced.
 **Status:** A GitHub Actions workflow publishes the Function project and deploys
 it to the existing `dashboard` Function App using OIDC. It requires the Azure
 login secrets and a compatible, configured Function App. Infrastructure
-provisioning and the reporting interface are not yet implemented; the steps
-below describe the intended complete setup.
+provisioning is not yet implemented; the steps below describe the intended
+complete setup.
 
 The goal is for GitHub Actions to provision Azure resources, configure their
 connections and deploy the apps using infrastructure as code and OpenID
@@ -456,22 +455,124 @@ unavailable.
 
 ## Reporting access
 
-The reporting API will have a public HTTPS endpoint, but its data will not be
-public. Excel, Power BI or a future website must obtain an Entra access token
-for the API. The API will validate the token and authorize the signed-in user
-against the configured reporting permissions. A separate service identity can
-be granted read-only access for unattended clients when needed.
+`GET /api/dmarc/daily?days=30` returns a JSON array with one row per UTC date,
+oldest first. `days` is required and must be an integer from 1 through 180.
+The range includes today, so today's data can be incomplete. Each row has:
 
-The API will use its own least-privilege managed identity to read storage;
-reporting clients will not receive storage account keys. Missing or invalid
-credentials should receive `401`, and authenticated callers without the
-required access should receive `403`. The reporting API and the Graph webhook
-have different authentication requirements and must not share an access policy
-that breaks Graph validation or exposes reporting data.
+- `date` (`yyyy-MM-dd`), `reportCount` and `multiDayReportCount`.
+- `totalMessages`, `dispositionNone`, `dispositionQuarantine` and
+  `dispositionReject`.
+- `dkimAlignedPass`, `dkimAlignedFail`, `spfAlignedPass` and `spfAlignedFail`.
+
+Counts sum the message counts from complete reports only. A report's entire
+count is assigned to its UTC period start date; `multiDayReportCount` flags
+reports whose period ends on a later UTC date. These counts cannot establish
+which day within such a period a message was observed. Days without reports
+have zero counts and `reportCount` zero; this does not prove no mail was sent.
+Reports can arrive late or overlap, so totals may change and are not
+deduplicated across different reporters. Missing records in a complete report
+cause an error rather than a partial result. The current schema requires a
+metadata table scan and one record-partition query per matching report.
+
+### Administrator setup for Excel
+
+The endpoint accepts Microsoft Entra v2 bearer access tokens for a single
+tenant. The following is a manual setup; the repository does not provision
+these resources or grant these permissions.
+
+1. **DNS, HTTPS and Azure Function App:** An Azure/DNS administrator chooses
+   the public HTTPS origin used by Excel, for example
+   `https://reports.example.com`, and configures the Function App's custom
+   domain, DNS and TLS certificate if needed. Excel connects to that same
+   origin at `/api/dmarc/daily?days=30`. Power Query's built-in Web connector
+   requests a resource matching the origin, so the API registration's
+   Application ID URI in step 2 must match it exactly, without a trailing
+   slash. Entra URI policies and domain verification may require a hostname
+   under a tenant-verified custom domain; do not assume the default
+   `azurewebsites.net` hostname will be accepted.
+2. **Microsoft Entra app registration:** An Entra administrator opens
+   **Identity > Applications > App registrations > New registration**,
+   selects **Accounts in this organizational directory only**, and registers
+   a reporting API. No redirect URI or client secret is needed for this API.
+   Record **Directory (tenant) ID** and **Application (client) ID** from
+   **Overview**. Under **Manifest**, set the access token version to `2` and
+   save: in the Microsoft Graph format this is
+   `api.requestedAccessTokenVersion`; in the legacy Azure AD Graph format it
+   is the top-level `requestedAccessTokenVersion`. This API accepts v2
+   access tokens only.
+3. **Scope and Excel client:** In that registration, open **Expose an API**,
+   set the **Application ID URI** to the HTTPS origin from step 1, and add an
+   enabled delegated scope named `user_impersonation`. Provide the requested
+   consent display names and descriptions and select the consent policy
+   approved by the organization. Under **Authorized client applications**,
+   add Power Query for Excel's client ID
+   `a672d62c-fc7b-4e81-a576-e60dc46e951d` and select that scope. An authorized
+   administrator must approve this preauthorization or otherwise grant the
+   necessary consent. The Web connector's actual scope and consent behavior
+   still needs verification in the target Excel version and tenant.
+4. **User access:** In the API registration, open **App roles > Create app
+   role**, create an enabled role with allowed member type **Users/Groups**
+   and value `Dmarc.ReportReader`. Under **Enterprise applications**, select
+   the reporting API, open **Users and groups > Add user/group**, and assign
+   approved users or a suitable security group to that role. Group assignment
+   requires Entra ID P1 or P2 and does not include nested group members;
+   individual users can be assigned instead. Being in the same tenant alone
+   does not authorize access.
+5. **Application-only access:** The current configuration also requires an
+   application role name. In **App roles**, create an enabled role with
+   allowed member type **Applications** and value `Dmarc.ApplicationReader`.
+   Leave it unassigned if unattended access is not needed. If it is needed,
+   assign it to the approved client service principal with admin consent, and
+   under the API registration's **Token configuration > Add optional claim**,
+   add `idtyp` to **Access** tokens. This is separate from Excel user access.
+6. **Function App configuration:** An Azure administrator opens the Function
+   App in the Azure portal, then **Settings > Environment variables > App
+   settings**, and adds the following values:
+
+   | Setting | Value and source |
+   | --- | --- |
+   | `ReportingTenantId` | **Directory (tenant) ID** from the API registration's **Overview**. |
+   | `ReportingApiClientId` | **Application (client) ID** from that same **Overview**; not the Power Query client ID or the object ID. |
+   | `ReportingReadScope` | `user_impersonation`, the scope **name** from **Expose an API**, not the full URI. |
+   | `ReportingUserRole` | `Dmarc.ReportReader`, the **Value** of the user role created in step 4. |
+   | `ReportingApplicationRole` | `Dmarc.ApplicationReader`, the **Value** of the application role created in step 5. |
+
+   If different scope or role values are chosen, configure the exact matching
+   values instead. These five values are identifiers, not client secrets.
+   Saving app settings normally restarts the Function App. For local
+   development, copy the example values into the ignored `local.settings.json`
+   and supply the two IDs; local settings do not configure Azure.
+7. **Storage permissions:** An Azure administrator ensures the shared Function
+   App identity has Azure Table data access to both existing report tables.
+   The processor also writes them, so its shared identity needs read and write
+   permission, such as **Storage Table Data Contributor** scoped to each
+   required table. Set `TableServiceUri`, `ReportsTableName` and
+   `RecordsTableName` as described above; do not configure both
+   `TableServiceUri` and `TableConnectionString`. No Table role or storage key
+   is given to Excel users.
+
+Delegated tokens need both the configured scope and user role; application
+tokens need the application role and `idtyp=app`. Tokens are checked for
+signature, issuer, audience and lifetime. Missing or invalid credentials
+receive `401` with an Entra authorization discovery challenge; valid tokens
+lacking access receive `403`. Invalid `days` receives `400`. Authorization is
+enforced by the reporting function, not the Functions host's function-key
+mechanism. Do not enforce the same global authentication policy on the Graph
+webhook, which must continue to accept Graph's validation requests. Do not
+expose the reporting endpoint until deployment and authorization are verified.
+
+The endpoint uses the same Table configuration and Function App identity as
+the processor; the shared identity currently needs both read and write access.
+Reporting clients must not receive storage keys. A separate reporting service
+would be needed for an independently scoped read-only identity.
 
 Authorization controls who can retrieve data, but cannot prevent an authorized
-user from copying or exporting data once received. The actual Entra sign-in
-and refresh flow must be verified separately in Power BI and Excel.
+user from copying or exporting data once received. Test an authorized and an
+unassigned user, then verify Excel's **Data > From Web > Organizational
+account** sign-in, JSON-to-table transformation, and refresh. The Excel Web
+connector flow remains unverified for this API; do not assume that the scope
+or Application ID URI configuration works until tested. Power BI requires
+separate verification.
 
 ## DMARC concepts
 

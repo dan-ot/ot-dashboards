@@ -15,6 +15,11 @@
     "DmarcPolicyDomain": "",
     "TableConnectionString": "UseDevelopmentStorage=true",
     "ReportsTableName": "DmarcReports",
-    "RecordsTableName": "DmarcRecords"
+    "RecordsTableName": "DmarcRecords",
+    "ReportingTenantId": "",
+    "ReportingApiClientId": "",
+    "ReportingReadScope": "user_impersonation",
+    "ReportingUserRole": "Dmarc.ReportReader",
+    "ReportingApplicationRole": "Dmarc.ApplicationReader"
   }
 }

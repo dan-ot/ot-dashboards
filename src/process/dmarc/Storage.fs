@@ -25,6 +25,8 @@ module Storage =
 
     let private tableClients = lazy (clients ())
 
+    let getTableClients () = tableClients.Value
+
     let save (report: Domain.Report) (evidence: Authentication.Evidence) (receivedAt: DateTimeOffset) (cancellationToken: CancellationToken) =
         task {
             let reports, records = tableClients.Value

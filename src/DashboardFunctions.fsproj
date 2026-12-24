@@ -13,6 +13,8 @@
     <Compile Include="process/dmarc/Report.fs" />
     <Compile Include="process/dmarc/Storage.fs" />
     <Compile Include="process/dmarc/Processor.fs" />
+    <Compile Include="data/dmarc/ReportingAuth.fs" />
+    <Compile Include="data/dmarc/DailyReport.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
@@ -21,6 +23,7 @@
     <PackageReference Include="Azure.Storage.Queues" Version="12.21.0" />
     <PackageReference Include="Microsoft.Graph" Version="5.105.0" />
     <PackageReference Include="Microsoft.Kiota.Abstractions" Version="1.22.0" />
+    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.15.0" />
     <PackageReference Include="Microsoft.Azure.Functions.Worker" Version="2.52.0" />
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.0.7" />
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Http" Version="3.3.0" />
